@@ -251,8 +251,23 @@ class Winding:
         return out
 
     def harmonic_leakage_factor(self) -> float:
-        """sigma_d = sum over non-working MMF harmonics of (F_nu/F_p)^2 (flat air gap)."""
-        return float(sum(h["relative_amplitude"] ** 2 for h in self.mmf_harmonics() if not h["working"]))
+        """sigma_d = (energy of all non-working MMF harmonics) / (working harmonic), flat gap.
+
+        Exact, without truncating the harmonic series (Parseval): with point
+        conductors the MMF is a staircase that is constant over each tooth, so
+        its mean square is the mean of the squared tooth MMFs.  Averaged over
+        time (two instants a quarter period apart suffice) and divided by the
+        mean square of the working wave, (3/2 |S_p| / (pi p))^2 / 2.
+        """
+        C = self._C
+        ms = 0.0
+        for wt in (0.0, pi / 2):
+            cur = np.cos(wt - 2 * pi * np.arange(3) / 3)
+            F = np.cumsum(cur @ C)
+            F = F - F.mean()
+            ms += 0.5 * float(np.mean(F ** 2))
+        Fp = 1.5 * abs(self.harmonic_sum(self.p)[0]) / (pi * self.p)
+        return ms / (0.5 * Fp ** 2) - 1.0
 
     # ------------------------------------------------------------------
     def layout_string(self) -> str:

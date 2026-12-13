@@ -31,20 +31,21 @@ def test_pm_flux_linkage_fundamental(bench):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("bench", ["12s14p_outer"], indirect=True)
-def test_pm_flux_linkage_12s14p_within_5pct(bench):
+def test_pm_flux_linkage_12s14p(bench):
+    """Former finding M2 (Carter route was 3.9 % low on this machine)."""
     a, psi = bench.flux_linkage()
-    assert bench.ml.psi_m() == pytest.approx(abs(fundamental(psi[0])), rel=0.05)
+    assert bench.ml.psi_m() == pytest.approx(abs(fundamental(psi[0])), rel=0.005)
 
 
-@pytest.mark.slow
-@pytest.mark.finding("M2")
-@pytest.mark.xfail(strict=True, reason="FINDING M2: psi_m (Kv, Kt) still uses the Carter correction, which "
-                                       "over-reduces the PM flux of 12s14p by 3-4 %; the subdomain flux "
-                                       "linkage is exact but not used for psi_m")
-@pytest.mark.parametrize("bench", ["12s14p_outer"], indirect=True)
-def test_pm_flux_linkage_12s14p_within_1p5pct(bench):
+@pytest.mark.parametrize("bench", case_params(), indirect=True)
+def test_emf_harmonics_vs_field_solution(bench):
+    """5th, 7th, 11th harmonic of the phase flux linkage, relative to the fundamental."""
     a, psi = bench.flux_linkage()
-    assert bench.ml.psi_m() == pytest.approx(abs(fundamental(psi[0])), rel=0.015)
+    ml = bench.ml.flux_linkage(a)
+    for h in (5, 7, 11):
+        r = abs(fundamental(psi[0], h)) / abs(fundamental(psi[0]))
+        m = abs(fundamental(ml[0], h)) / abs(fundamental(ml[0]))
+        assert m == pytest.approx(r, abs=5e-4)
 
 
 @pytest.mark.parametrize("bench", case_params(), indirect=True)
@@ -131,22 +132,10 @@ def _reference_peak_armature_field(bench, I):
     return best
 
 
-@pytest.mark.finding("M3")
-@pytest.mark.xfail(strict=True, reason="FINDING M3: demag_check uses only the working harmonic of the armature "
-                                       "field; the true peak inside the magnet is 20-35 % higher (non-conservative)")
 @pytest.mark.parametrize("bench", [pytest.param(n, id=n) for n in FAST], indirect=True)
-def test_demag_armature_field_is_not_underestimated(bench):
+def test_demag_armature_field_vs_field_solution(bench):
+    """Former finding M3: the armature field used by demag_check (all space harmonics,
+    mid magnet thickness) against the peak found in the field solution."""
     I = 10.0
-    assert bench.ml.armature_gap_flux_density(I) >= 0.95 * _reference_peak_armature_field(bench, I)
-
-
-@pytest.mark.parametrize("open_frac,airgap,h_m,depth", [(0.3, 0.001, 0.003, 0.006), (0.5, 0.0006, 0.002, 0.008)])
-def test_carter_correction_for_distributed_winding(open_frac, airgap, h_m, depth):
-    """36 slots / 4 poles (q = 3), full-arc magnets: with several slots per pole the
-    Carter-corrected flux linkage matches the slotted field solution (without the
-    correction it would be 2.7 % and 11.6 % high)."""
-    from refs.cases import Case
-    c = Case(36, 4, 0.040, airgap, h_m, 1.0, open_frac, depth)
-    ref, m = c.reference(40), c.motorlab()
-    a, psi = compare.reference_flux_linkage(c, ref, m.winding.conductor_matrix(), n_pos=12)
-    assert m.psi_m() == pytest.approx(abs(fundamental(psi[0])), rel=0.01)
+    ref = _reference_peak_armature_field(bench, I)
+    assert bench.ml.demag_check(I, 20.0)["B_armature"] == pytest.approx(ref, rel=0.04)

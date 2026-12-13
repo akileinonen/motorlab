@@ -9,10 +9,10 @@ solution of the field equations.
     pytest validation -m slow         # large-grid cases, several minutes
     pytest validation -m "slow or not slow"   # everything
 
-Open discrepancies are listed in [FINDINGS.md](FINDINGS.md).  Each one has a
-test marked `xfail(strict=True)`: the suite stays green while the finding is
-open and turns red the moment the model is fixed, so the marker has to be
-removed together with the fix.
+Findings, open and closed, are listed in [FINDINGS.md](FINDINGS.md).  An open
+finding gets a test marked `xfail(strict=True)`: the suite stays green while
+it is open and turns red the moment the model is fixed, so the marker is
+removed together with the fix and the test stays as a regression check.
 
 ## What is compared with what
 
@@ -25,11 +25,12 @@ removed together with the fix.
 | Magnetisation harmonics | `magnetization_harmonics` | numerical quadrature | 2e-5 |
 | Slotless PM field | `slotless_field` | (a) vector-potential derivation, (b) Zhu et al. 1993 closed form, (c) finite-volume solve of the PDE, (d) thin-gap magnetic circuit | 3e-5, 1e-10, 0.5 %, 0.3 % |
 | Carter coefficient | `carter_coefficient` | hand calculation; slotted field solve at q = 3 | 2e-5; 0.4 % |
-| PM flux linkage, Kt | `psi_m`, `flux_linkage`, `kt_per_amp_peak` | slotted finite-volume field solve: flux from vector potential, torque from Maxwell stress | 1.5 % |
+| PM flux linkage, Kt | `psi_m`, `flux_linkage`, `kt_per_amp_peak` | slotted finite-volume field solve: flux from vector potential, torque from Maxwell stress | 0.5 to 1.5 % |
 | Air-gap inductance | `inductances` | same field solve with slot currents; winding-function integral; textbook `L_m` | 3 %, 1 %, 0.3 % |
 | Cogging torque | `cogging_torque` (subdomain) | Maxwell stress on the slotted field solve (cross-checked by energy method) | sign, shape, 8 % |
 | Exact slotted flux linkage | `SubdomainModel.flux_linkage` | vector potential of the slotted field solve, whole waveform | 1 % |
-| Demagnetisation field | `armature_gap_flux_density` | peak armature field inside the magnet from the field solve | not below 95 % |
+| Demagnetisation field | `demag_check` | peak armature field inside the magnet from the field solve | 4 % |
+| EMF harmonics 5, 7, 11 | `flux_linkage` | same field solve | 0.05 % of fundamental |
 | R, wire, copper | `phase_resistance`, `awg_to_mm`, ... | hand calculation, IACS, ASTM B258, IEC 60317 | 0.1 % |
 | dq operating point | `Performance.solve` | phasor calculation, power balance | 1e-9 |
 | Losses | `LossModel` | hand calculation with the published formulas | 0.1 % |

@@ -68,9 +68,6 @@ def test_reference_harmonic_leakage_matches_literature(Qs, poles):
     assert sig == pytest.approx(ref.LITERATURE_SIGMA_DELTA[(Qs, poles)], abs=0.06)
 
 
-@pytest.mark.finding("W1")
-@pytest.mark.xfail(strict=True, reason="FINDING W1: harmonic_leakage_factor truncates the harmonic series "
-                                       "(nu_max and 1e-3 threshold) and reads 2-8 % low")
 @pytest.mark.parametrize("Qs,poles,layers", [(12, 8, 2), (12, 10, 2), (12, 14, 2), (9, 8, 2), (12, 10, 1), (36, 4, 2)])
 def test_harmonic_leakage_factor_exact(Qs, poles, layers):
     w = Winding(Qs, poles, layers=layers)

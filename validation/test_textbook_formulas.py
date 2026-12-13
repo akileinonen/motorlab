@@ -42,7 +42,9 @@ def test_psi_m_textbook_formula(Qs, poles, span):
     g = m.geom
     B1 = slotless_field(m.R_s_eff, g.R_m, g.R_r, g.p, 1.2, 1.05, 1.0, "radial", 1).Br(m.R_s_eff)[0]
     expect = m.winding.winding_factor() * m.series_turns_per_phase * 2 * B1 * m.R_s_eff * g.stack_length / g.p
-    assert m.psi_m() == pytest.approx(expect, rel=1e-9)
+    # psi_m now comes from the exact slotted model; with hair-line openings it must
+    # still land on the textbook slotless value
+    assert m.psi_m() == pytest.approx(expect, rel=1e-4)
 
 
 def test_terminal_constants_are_mutually_consistent():

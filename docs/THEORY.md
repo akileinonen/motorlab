@@ -65,6 +65,12 @@ centres. With `B_r = Re sum_k B_k exp(j k (theta - alpha))`:
     T(alpha) = sum_ph i_ph dpsi_ph/dalpha + T_cog(alpha)
 
 Fundamental: `psi_m = N_ph k_w 2 R L B_1 / p`, `T = 3/2 p psi_m i_q`.
+
+That Carter-based expression is kept as a cross-check
+(`psi_coefficients_carter`). The flux linkage actually used comes from the
+exact slotted solution of section 7 (slot constants `A0_j`), solved once at
+20 C and scaled with `Br(T)`, the saturation factor and the tip-saturation
+flux ratio.
 Skew multiplies harmonic `k` by `sinc(k gamma_skew / 2)`.
 
 ## 5. Inductance
@@ -154,5 +160,6 @@ voltage circle is used (field weakening).
 ## 11. Demagnetisation
 
 Minimum open-circuit flux density inside the magnet (central 85 % of the arc,
-mid thickness) minus the fundamental armature field at `i_max`, compared with
+mid thickness) minus the peak armature field at the same radius, summed over
+all space harmonics and maximised over position and current phase, compared with
 the knee `Br(T) - 0.9 mu0 mu_r Hcj(T)`.

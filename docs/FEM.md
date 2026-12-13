@@ -1,0 +1,198 @@
+# Finite-element field solver (`motorlab.fem`)
+
+A 2-D nonlinear magnetostatic finite-element model of the machine cross-section.
+It needs no external mesher and no dependencies beyond NumPy and SciPy.
+
+Use it to confirm a design that the fast analytic model has found, and
+whenever saturation, slotting or the exact tooth shape matters: cogging
+torque, torque ripple, saturated torque, inductances under load, iron loss,
+demagnetisation margin.
+
+```python
+from motorlab.pmsm.geometry import SPMGeometry
+from motorlab.pmsm.machine import SPMMachine, WindingSpec
+from motorlab.fem import MotorFEM, MeshParams
+
+machine = SPMMachine(SPMGeometry(slots=12, poles=10, stator_gap_radius=0.025, airgap=0.0007,
+                                 magnet_thickness=0.003, stack_length=0.03, tooth_width=0.0075,
+                                 slot_depth=0.012, stator_yoke=0.006, rotor_yoke=0.005,
+                                 slot_opening=0.002),
+                     WindingSpec(turns_per_coil=20, wire_diameter=0.5e-3))
+fem = MotorFEM(machine)                       # MeshParams(refine=1.5) for a finer mesh
+
+oc  = fem.open_circuit()                      # psi(alpha), back-EMF constant and harmonics
+cog = fem.cogging()                           # cogging torque over one period
+ld  = fem.load(i_peak=10.0, gamma_deg=0.0)    # torque waveform, ripple, psi_d, psi_q
+ind = fem.inductances(i_d=0.0, i_q=10.0)      # frozen-permeability L_d, L_q, L matrix
+fe  = fem.iron_loss(speed_rpm=3000, i_peak=10.0)
+dq  = fem.dq_flux(i_d=-5.0, i_q=10.0)         # one point of a flux map
+
+sol = fem.solve(alpha=0.01, currents=(5.0, -2.5, -2.5))   # a single field solution
+fem.iron_flux_densities(sol); fem.demagnetization(sol); fem.field_map(sol)   # JSON for plotting
+```
+
+All results are plain dicts of floats and NumPy arrays.  Angles are mechanical
+radians, `alpha` is the position of a north-pole centre, slot `s` is centred at
+`2 pi s / Qs`, a positive conductor carries current along +z, torque is the
+torque on the rotor (positive counter-clockwise), currents are phase-winding
+currents and `i_k = -I sin(theta_e,k + gamma)` so that `gamma = 0` is pure
+q-axis current.
+
+## What is modelled
+
+| Feature | How |
+| --- | --- |
+| Geometry | Inner or outer rotor surface-PM machine from `SPMGeometry`: parallel-sided teeth, tooth tips, semi-closed or open slots, radial or parallel magnetisation, any magnet arc. |
+| Mesh | First-order triangles on a body-fitted mapped polar grid. Tooth flanks, slot openings and magnet edges are grid lines, so they are represented exactly; arcs are chords. |
+| Iron | Nonlinear B-H curve (any object with `nu_of_B2`), Newton-Raphson with exact tangent and line search. Lamination stacking factor by homogenisation. Optional linear iron. |
+| Magnets | Linear recoil line with remanence `Br(T)` and `mu_r`. |
+| Windings | Uniform current density per half slot from the winding layout; double- and single-layer, concentrated and distributed. |
+| Symmetry | Smallest periodic or antiperiodic sector found automatically from slots, poles and winding. |
+| Rotor motion | Sliding band in the air gap, re-triangulated for every rotor angle; any angle allowed. |
+| Boundaries | A = 0 on circles in the air beyond both back irons (20 % of the outer radius outside, half the inner radius inside). |
+
+Not modelled: end effects (the model is 2-D; end-winding inductance and
+resistance come from the analytic model), skew, eddy currents in magnets and
+solid rotor iron, hysteresis, irreversible demagnetisation (it is detected,
+not simulated).
+
+## Mathematics
+
+**Field equation.** With `B = curl(A_z z)` and `H = nu(|B|^2) B - nu Br`,
+Ampere's law in weak form is
+
+    int nu grad A . grad w dS = int J w dS + int nu (Br_x dw/dy - Br_y dw/dx) dS
+
+for every test function `w`, with `A = 0` on the outer boundaries and the
+natural condition `H_t = 0` elsewhere.
+
+**Discretisation.** On a triangle of area `D` with shape functions
+`N_i = (a_i + b_i x + c_i y) / 2D`:
+
+    S_ij = (b_i b_j + c_i c_j) / 4D        B^2 = a^T S a / D
+    r_i  = nu (S a)_i - f_i                 residual
+    J_ij = nu S_ij + (2 nu'/D) (S a)_i (S a)_j        nu' = d nu / d(B^2)
+
+`J` is the exact derivative of `r`, so Newton converges quadratically. For a
+monotone B-H curve the energy functional is strictly convex, so the solution
+is unique and a backtracking line search on `|r|` always finds descent.
+Convergence criterion: `|r| / |f| < 1e-8`.
+
+**Lamination stack.** For in-plane flux the steel sheets and the insulation
+between them share the same `H` and carry flux in parallel, so the
+homogenised curve is `B_avg(H) = k B_steel(H) + (1 - k) mu0 H` with stacking
+factor `k`. Iron loss is evaluated with the flux density in the steel,
+`B_avg / k`.
+
+**Periodicity.** Every element vertex carries a pair (dof, sign). On the far
+sector boundary `A = sign * A(near boundary)` with sign = -1 for an
+antiperiodic sector (odd number of poles). Sliding-band elements that reach
+past the sector edge pick up `sign^wraps`.
+
+**Sliding band.** Both bodies are meshed with the same number `N` of angular
+grid lines. Next to each surface a transition layer moves the grid lines to
+uniform spacing, so the two rings that bound the band are uniform. For rotor
+angle `alpha` the band is triangulated between stator node `k` and the rotor
+nodes nearest to it, always using the shorter diagonal. The rotor mesh stays
+in the rotor frame: P1 element matrices are invariant under rotation, so only
+the band elements need coordinates in a common frame. Rotor steps that are
+whole multiples of the ring pitch give an identical band mesh.
+
+**Flux linkage.** The current of phase `k` enters the load vector as
+`i_k g_k`, where `g_k` integrates the shape functions against the turn
+density of that phase. The flux linkage is the dual quantity
+
+    psi_k = n_sectors * L * g_k . u
+
+(turns times the region average of `A`, summed over coil sides). This makes
+`psi . i` exactly the electrical work term of the discrete energy balance.
+
+**Torque.** Three evaluations:
+
+1. *Energy balance* (used for all sweeps). The lossless system obeys
+   `dW = sum_k i_k dpsi_k - T dalpha`, hence along any sweep
+
+       T = sum_k i_k dpsi_k/dalpha - dW/dalpha,    W = L int (int_0^B H . dB) dS
+
+   with magnets contributing `nu |B - Br|^2 / 2`. The derivatives are taken
+   spectrally over rotor steps that share one band mesh. Energy and flux
+   linkage are integral quantities and converge with the square of the
+   element size.
+2. *Arkkio*: `T = L / (mu0 (r_o - r_i)) int r B_r B_theta dS` over the uniform
+   gap layers and the band (the Maxwell stress averaged over radius).
+3. *Coulomb virtual work*: `T = -dW/dalpha` at constant `A`, differentiating
+   the band element energies analytically with respect to the rotor vertex
+   positions.
+
+Methods 2 and 3 use the local field, which is first-order accurate and is
+disturbed by the field singularities at magnet corners and tooth-tip corners.
+They agree with method 1 to about 1 % of rated torque and are reported as a
+cross-check (`torque_arkkio`, `torque_vw`). `Solution.torque` of a single
+solve is Arkkio's value; `fem.torque_energy(alpha, currents)` returns the
+energy-balance value from two extra solves.
+
+**Symmetry in time.** `open_circuit` and `load` solve one sixth of an
+electrical period and reconstruct the rest from
+`psi_b(theta) = psi_a(theta - 120 deg)` and `psi(theta + 180 deg) = -psi(theta)`,
+which hold exactly for a balanced winding with sinusoidal currents.
+
+**Inductances.** Frozen permeability: solve the nonlinear field at the
+operating point, freeze every element's reluctivity, then solve the linear
+problem with magnets off and unit currents. End-winding inductance is not
+included.
+
+**Iron loss.** For every stator iron element the radial and tangential
+waveforms over an electrical period give
+
+    eddy        p_e = k_e / (2 pi^2) * mean(|dB/dt|^2)                      [W/kg]
+    hysteresis  p_h = k_h f (Bhat_r^alpha + Bhat_theta^alpha)
+
+The eddy term is exact for any waveform, including rotating flux and all
+harmonics. The hysteresis term uses the half peak-to-peak value of each
+component and neglects minor loops. Coefficients come from the steel
+(`k_h`, `alpha`, `k_e`). Rotor back-iron loss is not included.
+
+## Validation
+
+Every item below is an automated test in `tests/fem`.
+
+| Check | Reference | Result |
+| --- | --- | --- |
+| Air-gap field of a slotless machine with ideal iron: inner and outer rotor, radial and parallel magnetisation, 2 to 10 poles, rotor at an arbitrary angle | exact solution (Zhu and Howe 1993, `pmsm/field.py`) | fundamental within 0.25 %, harmonics 3 to 7 within 0.8 % of the fundamental, phase included |
+| Convergence of that field | exact solution | error falls 4x when the element size is halved (second order) |
+| Torque on a stator current sheet | Lorentz force, `T = -pi L R_s^2 K B_1 cos(p alpha - beta)` | energy balance within 0.05 %; Arkkio and virtual work within 2 % |
+| Nonlinear iron tube around a current-carrying tube, from linear to deep saturation | Ampere's law, `H = I / 2 pi r`, by quadrature | within 0.4 %, second-order convergence, quadratic Newton convergence |
+| B-H handling | numerical derivative and integral of the curve | `d nu / d B^2` and energy density consistent; stacking-factor homogenisation exact |
+| Periodic and antiperiodic sector against the full machine | full model | flux linkage, torque and energy equal to 7 digits or better |
+| Rotation by one pole pitch with reversed currents | exact symmetry | field negated, same torque and energy |
+| Linear machine, magnets off | `W = i . psi / 2`, superposition, reciprocity | to 9 digits |
+| Mean torque under load | `1.5 p (psi_d i_q - psi_q i_d)` from the same sweep | to 9 digits (discrete energy balance) |
+| d-axis position, Park transform | winding star of slots | `psi_q / psi_d < 1e-6` at no load |
+| Iron-loss post-processing | `Steel.loss_density` for a uniform sinusoidal field | to 9 digits |
+| Mesh areas | exact slot and magnet areas | within 0.03 % |
+| Independent solver (`fem/polar.py`, polar grid with snapped geometry) on the same snapped dimensions | second FE code | flux linkage within 2 %, torque within 3 % |
+| Analytic machine model on six layouts (12s10p, 12s14p outer rotor, 12s8p single layer, open slots, 24s4p distributed, 9s6p parallel magnets) | `SPMMachine` | PM flux linkage within 6 %, mean torque within 7 % (differences are saturation and slotting, which the FEM resolves) |
+
+MESH_TABLE
+
+## Field map for plotting
+
+`fem.field_map(sol, full_circle=False)` returns a JSON-serialisable dict in
+the stator frame:
+
+| Key | Content |
+| --- | --- |
+| `nodes` | `[[x, y], ...]` in metres |
+| `triangles` | `[[i, j, k], ...]` node indices |
+| `A` | vector potential per node [Wb/m]; contour lines of `A` are flux lines |
+| `Bx`, `By`, `Bmag` | flux density per triangle [T] |
+| `region` | per triangle: 0 air, 1 stator iron, 2 rotor iron, 3 magnet, 4 coil (`region_names`) |
+| `alpha`, `currents`, `torque`, `flux_linkage`, `A_range`, `B_max` | scalars for labels and colour scales |
+| `n_sectors`, `sector_sign`, `full_circle` | the modelled sector; rotate by `2 pi / n_sectors` and multiply `A`, `B` by `sector_sign` per step to tile the machine, or pass `full_circle=True` |
+
+## Cost
+
+One nonlinear solve of the default mesh (10 000 to 30 000 unknowns) takes 0.3
+to 1 s; a cogging curve, an open-circuit sweep or a load sweep takes 5 to 15 s
+each. `MeshParams(refine=...)` scales every element length; the default is
+chosen so that integral results are converged to a few tenths of a percent.

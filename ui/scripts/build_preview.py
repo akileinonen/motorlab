@@ -62,6 +62,7 @@ def main():
                         "<title>motorlab motor design</title>\n"
                         f'    <meta name="claude:search" content="{SEARCH}">\n'
                         "    <script>window.__MOTORLAB_PREVIEW__ = true;</script>")
+    html = "<!DOCTYPE html>" + html[html.index("\n"):]
     assert "__MOTORLAB_PREVIEW__" in html
     (out / "index.html").write_text(html)
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())

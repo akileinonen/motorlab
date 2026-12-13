@@ -18,6 +18,7 @@ interface PreviewData {
   combos: unknown;
   presets: Record<string, Record<string, unknown>>; // preset name -> route -> data
   python: Record<string, string>; // path -> source
+  packages?: string[]; // Pyodide packages to load (default numpy, scipy)
 }
 
 declare global {
@@ -43,81 +44,130 @@ function loadData(): Promise<PreviewData> {
   return dataPromise;
 }
 
-// ---- live: Pyodide worker ---------------------------------------------------
+// ---- live: Pyodide, in a worker when possible, else on the main thread ---------
+type PyCall = (route: string, body: string) => string;
+interface Boot { url: string; files: Record<string, string>; packages: string[] }
+
+/** Self-contained (it is also stringified into the worker): no outer references. */
+async function bootPyodide(loadPyodide: (o: { indexURL: string }) => Promise<any>, b: Boot): Promise<PyCall> {
+  const py = await loadPyodide({ indexURL: b.url });
+  if (b.packages.length) await py.loadPackage(b.packages);
+  for (const path of Object.keys(b.files)) {
+    const dir = path.split("/").slice(0, -1).join("/");
+    if (dir) py.FS.mkdirTree("/app/" + dir);
+    py.FS.writeFile("/app/" + path, b.files[path]);
+  }
+  py.runPython([
+    "import sys, json",
+    "sys.path[:0] = ['/app/src', '/app/server']",
+    "import api",
+    "def _call(route, body):",
+    "    return json.dumps(api.call_route(route, json.loads(body)), allow_nan=False)",
+  ].join(String.fromCharCode(10)));
+  return py.globals.get("_call") as PyCall;
+}
+
 const WORKER_SRC = `
+const boot = ${bootPyodide.toString()};
 let call;
-const ready = new Promise((resolve, reject) => {
-  self.onmessage = async (e) => {
-    const m = e.data;
-    if (m.type === "init") {
-      try {
-        importScripts(m.url + "pyodide.js");
-        const py = await loadPyodide({ indexURL: m.url });
-        await py.loadPackage(["numpy", "scipy"]);
-        for (const [path, src] of Object.entries(m.files)) {
-          const dir = path.split("/").slice(0, -1).join("/");
-          if (dir) py.FS.mkdirTree("/app/" + dir);
-          py.FS.writeFile("/app/" + path, src);
-        }
-        py.runPython("import sys, json\\nsys.path[:0] = ['/app/src', '/app/server']\\nimport api\\ndef _call(route, body):\\n    return json.dumps(api.call_route(route, json.loads(body)), allow_nan=False)\\n");
-        call = py.globals.get("_call");
-        postMessage({ type: "ready" });
-        resolve();
-      } catch (err) {
-        postMessage({ type: "failed", message: String(err && err.message || err) });
-        reject(err);
-      }
-      return;
-    }
+self.onmessage = async (e) => {
+  const m = e.data;
+  if (m.type === "init") {
     try {
-      await ready;
-      postMessage({ type: "result", id: m.id, json: call(m.route, JSON.stringify(m.body)) });
+      importScripts(m.boot.url + "pyodide.js");
+      call = await boot(self.loadPyodide, m.boot);
+      postMessage({ type: "ready" });
     } catch (err) {
-      postMessage({ type: "result", id: m.id, json: JSON.stringify({ ok: false, error: { type: "internal", message: String(err && err.message || err) } }) });
+      postMessage({ type: "failed", message: String((err && err.message) || err) });
     }
-  };
-});
-ready.catch(() => {});
+    return;
+  }
+  let json;
+  try {
+    json = call(m.route, JSON.stringify(m.body));
+  } catch (err) {
+    json = JSON.stringify({ ok: false, error: { type: "internal", message: String((err && err.message) || err) } });
+  }
+  postMessage({ type: "result", id: m.id, json });
+};
 `;
 
 let worker: Worker | undefined;
+let mainCall: PyCall | undefined;
 let nextId = 1;
 const pending = new Map<number, (json: string) => void>();
+const LOAD_TIMEOUT_MS = 300_000;
 
-function startLive(data: PreviewData) {
-  try {
-    worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" })));
-  } catch (e) {
-    setMode("precomputed", `Web Workers are not available here (${(e as Error).message}).`);
-    return;
+function startWorker(boot: Boot): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let w: Worker;
+    try {
+      w = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" })));
+    } catch (e) {
+      reject(new Error(`worker: ${(e as Error).message}`));
+      return;
+    }
+    const timeout = setTimeout(() => { w.terminate(); reject(new Error("worker: timed out")); }, LOAD_TIMEOUT_MS);
+    w.onmessage = (e: MessageEvent) => {
+      const m = e.data as { type: string; id?: number; json?: string; message?: string };
+      if (m.type === "ready") { clearTimeout(timeout); worker = w; resolve(); }
+      else if (m.type === "failed") { clearTimeout(timeout); w.terminate(); reject(new Error(`worker: ${m.message}`)); }
+      else if (m.type === "result" && m.id !== undefined) { pending.get(m.id)?.(m.json ?? "{}"); pending.delete(m.id); }
+    };
+    w.onerror = (e) => { clearTimeout(timeout); w.terminate(); reject(new Error(`worker: ${e.message || "could not start"}`)); };
+    w.postMessage({ type: "init", boot });
+  });
+}
+
+function startMainThread(boot: Boot): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = boot.url + "pyodide.js";
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`page: could not load ${s.src}`));
+    document.head.appendChild(s);
+  }).then(async () => {
+    const lp = (window as unknown as { loadPyodide?: (o: { indexURL: string }) => Promise<any> }).loadPyodide;
+    if (!lp) throw new Error("page: pyodide.js did not define loadPyodide");
+    try {
+      mainCall = await bootPyodide(lp, boot);
+    } catch (e) {
+      throw new Error(`page: ${(e as Error).message}`);
+    }
+  });
+}
+
+async function startLive(data: PreviewData) {
+  const boot: Boot = { url: data.pyodide_url, files: data.python, packages: data.packages ?? ["numpy", "scipy"] };
+  const errors: string[] = [];
+  for (const start of [startWorker, startMainThread]) {
+    try {
+      await start(boot);
+      setMode("live");
+      return;
+    } catch (e) {
+      errors.push((e as Error).message);
+    }
   }
-  const timeout = setTimeout(() => {
-    if (mode === "loading") fail("loading the Python runtime timed out");
-  }, 120_000);
-  const fail = (why: string) => {
-    clearTimeout(timeout);
-    worker?.terminate();
-    worker = undefined;
-    for (const r of pending.values()) r(JSON.stringify({ ok: false, error: { type: "internal", message: why } }));
-    pending.clear();
-    setMode("precomputed", why);
-  };
-  worker.onmessage = (e: MessageEvent) => {
-    const m = e.data as { type: string; id?: number; json?: string; message?: string };
-    if (m.type === "ready") { clearTimeout(timeout); setMode("live"); }
-    else if (m.type === "failed") fail(m.message ?? "the Python runtime failed to start");
-    else if (m.type === "result" && m.id !== undefined) { pending.get(m.id)?.(m.json ?? "{}"); pending.delete(m.id); }
-  };
-  worker.onerror = (e) => fail(e.message || "the Python runtime could not be loaded");
-  worker.postMessage({ type: "init", url: data.pyodide_url, files: data.python });
+  setMode("precomputed", errors.join("; "));
 }
 
 function liveCall<T>(route: string, body: Record<string, unknown>): Promise<Envelope<T>> {
-  return new Promise((resolve) => {
-    const id = nextId++;
-    pending.set(id, (json) => resolve(JSON.parse(json) as Envelope<T>));
-    worker!.postMessage({ type: "call", id, route, body });
-  });
+  if (worker) {
+    return new Promise((resolve) => {
+      const id = nextId++;
+      pending.set(id, (json) => resolve(JSON.parse(json) as Envelope<T>));
+      worker!.postMessage({ type: "call", id, route, body });
+    });
+  }
+  // main thread: yield first so the UI can paint the "computing" state
+  return new Promise((resolve) => setTimeout(() => {
+    try {
+      resolve(JSON.parse(mainCall!(route, JSON.stringify(body))) as Envelope<T>);
+    } catch (e) {
+      resolve({ ok: false, error: { type: "internal", message: (e as Error).message } });
+    }
+  }, 0));
 }
 
 // ---- precomputed -------------------------------------------------------------
@@ -162,7 +212,7 @@ export async function previewCall<T>(route: string, body: Record<string, unknown
   } catch (e) {
     return { ok: false, error: { type: "network", message: (e as Error).message } };
   }
-  if (!started) { started = true; startLive(data); }
-  if (mode === "live" && worker) return liveCall<T>(route, body);
+  if (!started) { started = true; void startLive(data); }
+  if (mode === "live" && (worker || mainCall)) return liveCall<T>(route, body);
   return precomputed<T>(data, route, body);
 }

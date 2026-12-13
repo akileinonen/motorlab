@@ -18,9 +18,13 @@ function PreviewBanner() {
   if (mode === "off") return null;
   return (
     <div className="preview-banner" data-testid="preview-banner" data-mode={mode}>
-      {mode === "loading" && <><span className="spinner" /> Web preview: showing precomputed results for the presets while the simulator loads in your browser (about 40 MB, first time only).</>}
+      {mode === "loading" && <><span className="spinner" /> Web preview: showing precomputed results for the presets while the simulator loads in your browser (about 40 MB, can take a minute). Edits are not recomputed until then.</>}
       {mode === "live" && <>● Web preview, live: the motorlab Python simulator is running in your browser. Every edit is recomputed.</>}
-      {mode === "precomputed" && <>Web preview with precomputed results for the presets only. The 3D model follows your edits, the numbers do not, because the in-browser simulator <span title={previewDetail()}>could not be loaded</span>. Run motorlab on your computer for live simulation.</>}
+      {mode === "precomputed" && <>
+        <b>Web preview, not live:</b> the numbers are precomputed for the five presets and do not follow your edits (the 3D model does).
+        The in-browser simulator could not start{previewDetail() ? <> (<span className="mono" data-testid="preview-detail">{previewDetail().slice(0, 300)}</span>)</> : null}.
+        For live simulation run <span className="mono">python ui/server/serve.py --open</span> on your computer.
+      </>}
     </div>
   );
 }

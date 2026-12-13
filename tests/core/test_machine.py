@@ -6,7 +6,7 @@ import pytest
 
 from motorlab import SPMGeometry, SPMMachine, WindingSpec
 from motorlab.core.materials import MU0, rho_cu
-from conftest import make_machine
+from core_helpers import make_machine
 
 
 @pytest.mark.parametrize("kw", [dict(rotor="inner"), dict(rotor="outer", poles=14),
@@ -17,7 +17,10 @@ def test_fundamental_flux_linkage_textbook(kw):
     f = m.field()
     B1 = abs(f.Br(f.R_s)[0])
     expect = m.series_turns_per_phase * m.winding.winding_factor() * 2 * f.R_s * m.geom.stack_length * B1 / m.p
-    assert m.psi_m() == pytest.approx(expect, rel=1e-12)
+    # exact for the Carter-corrected slotless field ...
+    assert abs(m.psi_coefficients_carter()[1][0, 0]) == pytest.approx(expect, rel=1e-12)
+    # ... and the exact slotted solution used for psi_m stays within a few percent of it
+    assert m.psi_m() == pytest.approx(expect, rel=0.04)
 
 
 def test_three_phase_symmetry_and_emf_is_derivative(inner):
@@ -196,6 +199,8 @@ def test_demag_check_trends(inner):
     cold, hot = inner.demag_check(20, 20), inner.demag_check(20, 120)
     assert cold["safe"] and cold["margin_T"] > hot["margin_T"]
     assert inner.demag_check(200, 20)["B_magnet_min"] < cold["B_magnet_min"]
+    # tooth-coil windings: the peak armature field exceeds the working harmonic alone
+    assert 1.1 < cold["B_armature"] / (cold["B_armature_fundamental"]) < 1.6
     # armature field against the textbook thin-gap value B = mu0 * (3/2)(4/pi)(N kw / 2p) I / g
     m = make_machine(stator_gap_radius=0.5, slots=120, poles=20, tooth_width=0.012)
     geff = m.carter * m.geom.airgap + m.geom.magnet_thickness / m.magnet.mu_r

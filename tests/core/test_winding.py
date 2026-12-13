@@ -124,3 +124,13 @@ def test_combo_table():
     pairs = {(r["slots"], r["poles"]) for r in rows}
     assert {(12, 10), (12, 14), (9, 8), (9, 10), (18, 16), (24, 22)} <= pairs
     assert (12, 8) not in pairs
+
+
+def test_harmonic_leakage_factor_exact():
+    """Parseval-exact values (Ponomarev 2013): 12s/8p 0.462, 12s/10p 0.968."""
+    assert Winding(12, 8).harmonic_leakage_factor() == pytest.approx(0.462, abs=1e-3)
+    assert Winding(12, 10).harmonic_leakage_factor() == pytest.approx(0.968, abs=1e-3)
+    # the truncated harmonic series converges to it from below
+    w = Winding(12, 10)
+    part = sum(h["relative_amplitude"] ** 2 for h in w.mmf_harmonics(6000, threshold=0) if not h["working"])
+    assert part == pytest.approx(w.harmonic_leakage_factor(), rel=2e-3) and part < w.harmonic_leakage_factor()

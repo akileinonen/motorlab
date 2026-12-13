@@ -62,7 +62,7 @@ within 2 % for 8 of 11; the outliers are designs with a yoke above 1.9 T
 | Output | Expected accuracy | Notes |
 |---|---|---|
 | Winding factors, layout, harmonics | exact | |
-| Back-EMF constant, Kv, Kt (unsaturated iron) | 1-2 % of 2-D FEM | 3-D end effects on short stacks lower the real value a few % more |
+| Back-EMF constant, Kv, Kt (unsaturated iron) | under 0.5 % of 2-D FEM (exact slotted solution) | 3-D end effects on short stacks lower the real value a few % more |
 | Same with saturation | 2-5 % | worse above ~1.9 T in a yoke |
 | Phase resistance | 3-10 % | depends on how tightly the end turns are wound |
 | Synchronous inductance | about 10 % low vs 2-D FEM | end-turn part is a rough estimate |
@@ -72,7 +72,7 @@ within 2 % for 8 of 11; the outliers are designs with a yoke above 1.9 T
 | Iron loss | 20-40 % | build factor 1.6 is typical, measure if it matters |
 | Magnet eddy loss | factor of 2 | resistance-limited estimate |
 | Winding temperature | 10-20 K | dominated by the cooling coefficient you enter |
-| Demagnetisation margin | conservative screening | fundamental armature field only |
+| Demagnetisation margin | screening, armature field within 6 % of FEM | all space harmonics, worst alignment; local corner effects not resolved |
 
 ## Not modelled yet
 

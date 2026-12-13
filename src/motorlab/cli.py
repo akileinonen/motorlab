@@ -9,6 +9,7 @@
     motorlab point design.json --speed 1000 --torque 0.5
     motorlab map design.json [--png map.png]         efficiency map
     motorlab sweep design.json --param geometry.magnet_thickness --values 0.002,0.003
+    motorlab build design.json --out DIR             winding guide, diagrams, CAD files
     motorlab materials                               built-in material data
     motorlab schema                                  design fields and metric keys
 
@@ -99,6 +100,11 @@ def main(argv=None) -> int:
     p.add_argument("--concentrated", action="store_true")
     sub.add_parser("materials")
     sub.add_parser("schema")
+    try:                                  # build package: winding guide, diagrams, CAD
+        from .buildkit.cli import add_subparser
+        add_subparser(sub)
+    except ImportError:
+        pass
 
     args = ap.parse_args(argv)
     try:
@@ -110,6 +116,8 @@ def main(argv=None) -> int:
 
 def _run(args) -> int:
     c = args.cmd
+    if getattr(args, "func", None):
+        return args.func(args) or 0
     if c == "example":
         _out(D.example_design(args.kind))
     elif c == "evaluate":

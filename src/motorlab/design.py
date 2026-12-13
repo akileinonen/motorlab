@@ -113,7 +113,7 @@ def _evaluate_spm(d: dict, detail: bool = False) -> dict:
     emf = machine.emf_harmonics(amb)
     out["emf_thd_phase"] = emf["thd_phase"]
     out["emf_thd_line"] = emf["thd_line"]
-    out["cogging_torque_peak_Nm"] = machine.cogging_peak(amb)
+    out["cogging_torque_peak_Nm"] = machine.cogging_peak(amb)      # ideal iron (subdomain model)
 
     # --- masses --------------------------------------------------------------
     ms = machine.masses()

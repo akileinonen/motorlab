@@ -63,7 +63,8 @@ radially from there.
 |---|---|---|
 | Winding layout, winding factors, MMF harmonics | star of slots, exact Fourier sums | `winding/layout.py` |
 | Magnet field | exact 2-D polar solution (Zhu-Howe), radial or parallel magnetisation | `pmsm/field.py` |
-| Slotting | Carter coefficient; conformal-map permeance for cogging | `pmsm/field.py` |
+| Slotting | Carter coefficient for EMF | `pmsm/field.py` |
+| Cogging torque, slotted field | exact subdomain (harmonic) model, ideal iron | `pmsm/subdomain.py` |
 | Back-EMF, Kv, Kt, torque waveform (sine or six-step) | flux linkage from the conductor distribution | `pmsm/machine.py` |
 | Inductance | all air-gap space harmonics + slot + end leakage | `pmsm/machine.py` |
 | Saturation | magnetic-circuit flux factor + tooth-tip saturation | `pmsm/machine.py` |
@@ -88,7 +89,7 @@ spots: [docs/VALIDATION.md](docs/VALIDATION.md).
    `insulated_fill <= 0.55`, `demag_safe`.
 5. `motorlab.pmsm.spec.design_winding(design, target_kv=...)` repairs the winding
    after a geometry change, so geometry can be the only free variables.
-6. Confirm finalists with the FEM (`motorlab.fem`), especially cogging torque.
+6. Confirm finalists with the FEM (`motorlab.fem`), especially when iron is saturated.
 
 ## Conventions
 

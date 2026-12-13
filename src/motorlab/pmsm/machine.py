@@ -615,24 +615,58 @@ class SPMMachine:
     # ------------------------------------------------------------------
     # cogging (analytical estimate)
     # ------------------------------------------------------------------
-    def cogging_torque(self, alpha, T_magnet: float = 20.0, n_theta: int = 0,
-                       n_layers: int = 6) -> np.ndarray:
-        """Cogging torque estimate [N m] from the co-energy of the magnet field.
+    def subdomain(self, T_magnet: float = 20.0):
+        """Exact slotted-field model (ideal iron), cached per magnet temperature."""
+        from .subdomain import SubdomainModel
+        key = round(T_magnet, 3)
+        cache = self.__dict__.setdefault("_sd_cache", {})
+        if key not in cache:
+            cache[key] = SubdomainModel(self, T_magnet)
+        return cache[key]
 
-        With the magnets acting as a fixed MMF, the co-energy of the gap +
-        magnet region is modelled as
+    def cogging_torque(self, alpha, T_magnet: float = 20.0, method: str = "subdomain") -> np.ndarray:
+        """Cogging torque [N m] at rotor angle(s) alpha.
+
+        method "subdomain" (default): exact 2-D solution for infinitely
+        permeable iron (see :mod:`motorlab.pmsm.subdomain`); within a few
+        percent of linear FEM.  Saturation is *not* included and can change
+        cogging by a factor of 2-4 in either direction in heavily loaded
+        designs - confirm those with nonlinear FEM.
+
+        method "energy": fast co-energy estimate with a conformal-map
+        permeance, order of magnitude only (kept for reference).
+        """
+        a = np.atleast_1d(np.asarray(alpha, float))
+        if method == "subdomain":
+            NL = self.winding.cogging_periods_per_rev
+            cg = self._cogging_period(T_magnet)
+            # periodic interpolation by Fourier series over one cogging period
+            h = np.fft.rfft(cg) / len(cg)
+            n = np.arange(len(h))
+            w = np.where(n == 0, 1.0, 2.0)
+            w[-1] = 1.0 if len(cg) % 2 == 0 else 2.0
+            return (w * h * np.exp(1j * np.outer(a, n * NL))).real.sum(axis=1)
+        if method == "energy":
+            return self._cogging_energy(a, T_magnet)
+        raise ValueError("method must be 'subdomain' or 'energy'")
+
+    def _cogging_period(self, T_magnet: float) -> np.ndarray:
+        key = round(T_magnet, 3)
+        cache = self.__dict__.setdefault("_cogp_cache", {})
+        if key not in cache:
+            cache[key] = self.subdomain(T_magnet).cogging(48)["torque"]
+        return cache[key]
+
+    def _cogging_energy(self, alpha, T_magnet: float = 20.0, n_theta: int = 0,
+                        n_layers: int = 6) -> np.ndarray:
+        """Co-energy cogging estimate:
 
             W'(alpha) = L / (2 mu0) * int int B_sl^2(r, theta - alpha) lambda(r, theta) r dr dtheta
             T_cog = + dW'/dalpha
 
-        where B_sl is the exact slotless radial field and lambda the
-        conformal-map relative permeance of the slotted bore (first power:
-        B_sl^2 lambda = mu0^2 F^2 / (g0 g(theta)) for a fixed MMF F).  The
-        radial integral runs over ``n_layers`` shells between the rotor iron
-        and the bore.  The period, lcm(Qs, 2p) per revolution, is exact; the
-        amplitude is an engineering estimate - see docs/VALIDATION.md for
-        measured accuracy against the FEM solver, and use
-        :meth:`motorlab.fem.polar.PolarFEM.cogging` when the value matters.
+        B_sl is the slotless radial field, lambda the conformal-map relative
+        permeance (first power: B_sl^2 lambda = mu0^2 F^2 / (g0 g(theta)) for a
+        fixed MMF F).  Right period and sign, amplitude 1.4-4x too high.
         """
         key = (round(T_magnet, 3), n_theta, n_layers)
         cache = getattr(self, "_cog_cache", {})
@@ -652,7 +686,7 @@ class SPMMachine:
         theta = 2 * pi * np.arange(n_theta) / n_theta
         f = slotless_field(g.R_s, g.R_m, g.R_r, g.p, self.magnet.Br(T_magnet), self.magnet.mu_r,
                            g.magnet_arc_ratio, g.magnetization, self.n_harm)
-        sat = self.saturation_factor(T_magnet) if self.saturation else 1.0
+        sat = 1.0
         m = np.arange(NL, min(n_theta // 2, 8 * NL + 1), NL)
         coef = np.zeros(len(m), complex)
         # midpoint rule over radial shells between rotor iron and bore
@@ -678,10 +712,10 @@ class SPMMachine:
         coef *= _sinc(m * np.deg2rad(g.skew_deg) / 2.0)
         return m, coef
 
-    def cogging_peak(self, T_magnet: float = 20.0) -> float:
+    def cogging_peak(self, T_magnet: float = 20.0, method: str = "subdomain") -> float:
         NL = self.winding.cogging_periods_per_rev
-        a = np.linspace(0, 2 * pi / NL, 64, endpoint=False)
-        return float(np.abs(self.cogging_torque(a, T_magnet)).max())
+        a = np.linspace(0, 2 * pi / NL, 96, endpoint=False)
+        return float(np.abs(self.cogging_torque(a, T_magnet, method)).max())
 
     # ------------------------------------------------------------------
     def parameters(self, T_winding: float = 20.0, T_magnet: float = 20.0) -> dict:

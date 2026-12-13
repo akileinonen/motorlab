@@ -181,6 +181,9 @@ def test_cogging_properties(inner):
     assert sk.cogging_peak() < 1e-6 * inner.cogging_peak() + 1e-12
     # closing the slots removes it
     assert make_machine(slot_opening=0.0003).cogging_peak() < 0.2 * inner.cogging_peak()
+    # the old energy estimate has the same sign and period
+    Te = inner.cogging_torque(a, method="energy")
+    assert np.sign(Te[20]) == np.sign(T[20]) and abs(Te.mean()) < 1e-9
 
 
 def test_skew_factor_on_emf():

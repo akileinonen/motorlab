@@ -28,11 +28,29 @@ Three machines (25 mm bore radius, 1 mm gap, 3 mm N42 magnets, 30 mm stack).
 The FEM is an independent method (vector potential on triangles); the analytic
 model is evaluated on the FEM's grid-snapped geometry.
 
-| Machine | PM flux linkage error | Mean torque at 10 A | Inductance (2-D) | Cogging peak, analytic / FEM | Saturated / linear flux, FEM / model |
+| Machine | PM flux linkage error | Mean torque at 10 A | Inductance (2-D) | Cogging peak, energy estimate / FEM | Saturated / linear flux, FEM / model |
 |---|---|---|---|---|---|
 | 12s/10p inner | 0.29 % | +0.24 % | -9.4 % | 2.0x | 0.944 / 0.958 |
 | 12s/14p outer | 1.06 % | -1.24 % | -7.7 % | 2.1x | 0.952 / 0.950 |
 | 9s/6p inner | 0.01 % | +0.71 % | -10.2 % | 1.4x | 0.851 / 0.898 |
+
+Subdomain model (exact slotted field, ideal iron) against linear FEM:
+
+| Machine | Cogging peak, subdomain / fine-mesh FEM | Slotted flux linkage error |
+|---|---|---|
+| 12s/10p inner | 0.0370 / 0.0387 N m (-4 %) | 0.04 % |
+| 12s/14p outer | 0.0115 / 0.0099 N m (FEM at 1344 cells, not mesh-converged) | 0.06 % |
+| 9s/6p inner | 0.1355 / 0.1407 N m (-4 %) | 0.12 % |
+
+Also checked: vanishing slot openings reproduce the slotless solution, the
+Maxwell-stress torque is independent of the integration radius to 1e-6, the
+tangential field vanishes on the tooth faces, results are converged in the
+number of harmonics.
+
+Saturation changes cogging a lot and in either direction: nonlinear FEM gives
+0.058 N m for the 12s/10p machine (ideal iron 0.039) and 0.037 N m for the
+9s/6p machine with its saturated yoke (ideal iron 0.141). Confirm cogging of
+saturated designs with nonlinear FEM.
 
 Saturation correction over 11 geometries (thin and thick tooth tips, narrow
 teeth, thin yokes, wide slot openings, 24s/22p): rms error 2.9 % of flux,
@@ -49,8 +67,8 @@ within 2 % for 8 of 11; the outliers are designs with a yoke above 1.9 T
 | Phase resistance | 3-10 % | depends on how tightly the end turns are wound |
 | Synchronous inductance | about 10 % low vs 2-D FEM | end-turn part is a rough estimate |
 | Tooth / yoke flux density | about 10 % high in teeth | slot leakage relieves the teeth in reality |
-| Cogging torque | order of magnitude (1.4-4x high) | period and sign exact; use FEM for the value |
-| Torque ripple | indicative | includes the cogging estimate |
+| Cogging torque | about 5 % for unsaturated iron | exact ideal-iron solution; saturation can change it 2-4x either way, use nonlinear FEM then |
+| Torque ripple | indicative | EMF harmonics x ideal currents + ideal-iron cogging |
 | Iron loss | 20-40 % | build factor 1.6 is typical, measure if it matters |
 | Magnet eddy loss | factor of 2 | resistance-limited estimate |
 | Winding temperature | 10-20 K | dominated by the cooling coefficient you enter |

@@ -36,11 +36,11 @@ and calls the `motorlab` package for every number shown.
 * The design file is the core's canonical JSON (SI units); the UI shows mm.
 * Slots, teeth and coils are numbered from 1, counter-clockwise seen from the
   lead end. Tooth *n* sits between slot *n* and slot *n+1*.
-* A coil with sign +1 carries positive phase current into the page (away from
-  the lead end) in its first slot. "CW/CCW" is the winding sense seen from the
-  air gap, looking along the radius at the tooth tip, so it depends on whether
-  the gap is outside (outer rotor) or inside (inner rotor) the stator. Only the
-  relative sense of the coils matters electrically.
+* Same convention as the core: the stator is drawn from the +z end; a coil
+  with sign +1 carries positive phase current toward the viewer (dot) in its
+  first slot and away (cross) in its second. "CW/CCW" is the winding sense seen
+  from the air gap, looking along the radius at the tooth tip: a +1 coil is CCW
+  for an inner rotor and CW for an outer rotor.
 
 ## Develop
 

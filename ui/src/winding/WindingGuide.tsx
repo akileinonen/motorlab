@@ -93,7 +93,7 @@ export function WindingGuide() {
 
       <section>
         <h3>Layout</h3>
-        <div className="wg-layout" data-testid="winding-slot-layout" title="One group per slot. Upper case: current into the page; lower case: out of the page.">
+        <div className="wg-layout" data-testid="winding-slot-layout" title="One group per slot. Upper case: current out of the page, toward you (dot); lower case: into the page (cross).">
           slots: {w.slot_layout}
         </div>
         {w.tooth_layout && (

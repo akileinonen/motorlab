@@ -45,7 +45,7 @@ describe("buildGuide", () => {
     for (const p of g.phases) for (const q of p.paths) for (const r of q.rows) {
       const ch = layout[outr.winding.coils[r.coil].slot_in];
       expect(ch.toUpperCase()).toBe(p.phase);
-      expect(r.sense).toBe(ch === ch.toUpperCase() ? "CCW" : "CW");
+      expect(r.sense).toBe(ch === ch.toUpperCase() ? "CW" : "CCW"); // outer rotor: +1 is CW seen from the gap
     }
   });
 
@@ -81,20 +81,20 @@ describe("buildGuide", () => {
 
 describe("conventions", () => {
   it("sense seen from the gap flips between inner and outer rotor", () => {
-    expect(senseFromGap(1, "outer")).toBe("CCW");
-    expect(senseFromGap(-1, "outer")).toBe("CW");
-    expect(senseFromGap(1, "inner")).toBe("CW");
-    expect(senseFromGap(-1, "inner")).toBe("CCW");
+    expect(senseFromGap(1, "outer")).toBe("CW");
+    expect(senseFromGap(-1, "outer")).toBe("CCW");
+    expect(senseFromGap(1, "inner")).toBe("CCW");
+    expect(senseFromGap(-1, "inner")).toBe("CW");
   });
   it("wire path and current symbols agree with the slot layout string", () => {
-    // layout string: upper case = into the page. Rebuild it from the coils.
+    // layout string: upper case = out of the page (dot). Rebuild it from the coils.
     const w = outr.winding;
     const slots: string[][] = Array.from({ length: w.slots }, () => []);
     for (const c of w.coils) {
-      slots[c.slot_in].push(intoPage(c, "go") ? c.phase : c.phase.toLowerCase());
-      slots[c.slot_out].push(intoPage(c, "return") ? c.phase : c.phase.toLowerCase());
+      slots[c.slot_in].push(intoPage(c, "go") ? c.phase.toLowerCase() : c.phase);
+      slots[c.slot_out].push(intoPage(c, "return") ? c.phase.toLowerCase() : c.phase);
       const p = wirePath(c);
-      expect(p.down).toBe(c.sign > 0 ? c.slot_in : c.slot_out);
+      expect(p.down).toBe(c.sign > 0 ? c.slot_out : c.slot_in);
     }
     expect(slots.map((s) => s.join("")).join(" ")).toBe(w.slot_layout);
   });

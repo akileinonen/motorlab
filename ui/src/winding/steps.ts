@@ -6,7 +6,9 @@
 //    stator is viewed from the lead end (the "page" of the diagram);
 //  * tooth s sits between slot s and slot s+1;
 //  * a coil with sign +1 has its go side in slot_in carrying positive phase
-//    current INTO the page and its return side in slot_out coming back OUT.
+//    current OUT of the page, toward the viewer (dot), and its return side in
+//    slot_out going back INTO the page (cross). This is the core's convention
+//    (+z current in slot_in, viewer at +z); upper case in the layout string = dot.
 //
 // The numbers shown to the person are 1-based (slot 1 = core slot 0).
 import type { Coil, PhaseName, RotorType, WindingInfo, WindingPlan } from "../types";
@@ -20,26 +22,25 @@ export const SENSE_GLYPH: Record<Sense, string> = { CW: "↻", CCW: "↺" };
 /** Winding sense of a coil as seen from the air gap, looking along the radius
  *  at the tooth tip.
  *
- *  Derivation for a +1 coil on tooth s: the wire runs into the page in slot s
- *  (lower angle) and comes out in slot s+1 (higher angle). Take z out of the
- *  page. Looking outward from the axis (inner rotor: the gap is inside the
- *  stator) the viewer's right hand side is the -theta direction, so the wire
- *  rises on the left and descends on the right: clockwise. Looking inward
- *  (outer rotor: the gap is outside the stator) left and right swap:
- *  counter-clockwise. */
+ *  Derivation for a +1 coil on tooth s: the current comes out of the page in
+ *  slot s (lower angle) and goes back in at slot s+1 (higher angle), so on the
+ *  viewer's end face it runs from slot s+1 to slot s. Seen from the bore
+ *  looking outward (inner rotor: the gap is inside the stator) that loop is
+ *  counter-clockwise; seen from outside looking inward (outer rotor) it is
+ *  clockwise. Same rule as motorlab.pmsm.spec.winding_plan. */
 export function senseFromGap(sign: number, rotorType: RotorType): Sense {
-  const ccw = rotorType === "outer" ? sign > 0 : sign < 0;
+  const ccw = rotorType === "inner" ? sign > 0 : sign < 0;
   return ccw ? "CCW" : "CW";
 }
 
 /** Slot the wire goes down (away from the lead end) and the slot it comes back through. */
 export function wirePath(c: Pick<Coil, "sign" | "slot_in" | "slot_out">): { down: number; back: number } {
-  return c.sign > 0 ? { down: c.slot_in, back: c.slot_out } : { down: c.slot_out, back: c.slot_in };
+  return c.sign > 0 ? { down: c.slot_out, back: c.slot_in } : { down: c.slot_in, back: c.slot_out };
 }
 
 /** True when the coil side in `slot` carries positive phase current into the page. */
 export function intoPage(c: Pick<Coil, "sign" | "slot_in">, side: "go" | "return"): boolean {
-  return side === "go" ? c.sign > 0 : c.sign < 0;
+  return side === "go" ? c.sign < 0 : c.sign > 0;
 }
 
 export interface StepRow {

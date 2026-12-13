@@ -161,20 +161,17 @@ def catalog() -> dict:
 def connection_plan(machine: SPMMachine) -> dict:
     """Which coil goes where, in which sense, and how the coils join up.
 
-    Conventions: slot ``s`` (0-based here, shown 1-based in the UI) is centred
-    at mechanical angle ``360*s/Qs`` degrees, counted counter-clockwise when the
-    stator is viewed from the lead end; tooth ``s`` sits between slot ``s`` and
-    ``s+1``.  As in the core's layout string (upper case = into the page), a
-    coil with sign +1 carries positive phase current INTO the page (away from
-    the lead end) in ``slot_in`` and back out in ``slot_out``.
+    Conventions (the core's, see ``motorlab.winding.layout``): the stator is
+    viewed from the +z end with angles counter-clockwise; slot ``s`` (0-based
+    here, shown 1-based in the UI) is centred at ``360*s/Qs`` degrees and tooth
+    ``s`` sits between slot ``s`` and ``s+1``.  A coil with sign +1 carries
+    positive phase current toward the viewer (+z, dot, upper case in the layout
+    string) in ``slot_in`` and away from the viewer (cross) in ``slot_out``.
 
-    ``direction`` is the resulting winding sense seen from the air gap, looking
-    along the radius at the tooth tip.  Geometrically that view depends on the
-    rotor type: for an outer rotor (gap outside the stator) a +1 coil is
-    counter-clockwise, for an inner rotor (gap in the bore) the same coil is
-    seen from the other side and is clockwise.  Only the *relative* sense of
-    the coils matters electrically: reversing every coil of a machine just
-    swaps the start and finish of each phase.  All coils have the same turns.
+    ``direction`` is the winding sense seen from the air gap, looking along the
+    radius at the tooth tip: a +1 coil is counter-clockwise seen from the bore
+    (inner rotor) and clockwise seen from outside the stator (outer rotor).
+    All coils have the same turns.
 
     Parallel paths are formed exactly like the core's
     ``Winding.valid_parallel_paths`` check: coils of a phase are sorted by the
@@ -201,7 +198,7 @@ def connection_plan(machine: SPMMachine) -> dict:
                     "tooth": c.slot_in if w.is_concentrated else None,
                     "slot_in": c.slot_in, "slot_out": c.slot_out,
                     "sign": c.sign,
-                    "direction": "CCW" if (c.sign > 0) == outer else "CW",
+                    "direction": "CCW" if (c.sign > 0) != outer else "CW",
                     "turns": ws.turns_per_coil,
                     "order": n + 1,
                 })
@@ -224,7 +221,7 @@ def connection_plan(machine: SPMMachine) -> dict:
         "wire_length_per_phase_m": wire_per_coil * w.coils_per_phase * ws.strands,
         "wire_length_total_m": wire_per_coil * len(w.coils) * ws.strands,
         "direction_convention": "CCW/CW as seen from the air gap, looking along the radius at the tooth tip; "
-                                "slots numbered counter-clockwise seen from the lead end",
+                                "slots numbered counter-clockwise seen from the +z end (dot = current toward the viewer)",
         "phases": phases,
     }
 

@@ -332,10 +332,9 @@ export class MotorScene {
         this.arrowMats.push(am);
         const cone = new THREE.Mesh(arrowGeo.clone(), am);
         cone.scale.setScalar(a.size);
-        // a.dir is the +Z-in-slot_in sense. The app-wide convention (winding/steps.ts, the
-        // core's layout string) is the opposite: a sign +1 coil carries positive phase
-        // current INTO the page (toward -Z, away from the lead end) in slot_in.
-        const dir = a.dir.clone().multiplyScalar(-c.sign).normalize();
+        // core convention: a sign +1 coil carries positive phase current toward +Z
+        // (toward the viewer of the layout, dot) in slot_in; a.dir is that sense
+        const dir = a.dir.clone().multiplyScalar(c.sign).normalize();
         const side = new THREE.Vector3().crossVectors(a.normal, dir);
         cone.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(dir, side, a.normal));
         cone.position.copy(a.pos).addScaledVector(a.normal, 0.06);

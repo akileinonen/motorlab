@@ -17,7 +17,8 @@ data, so an agent can write, store and modify it without writing Python::
       "assign": {            # evaluated in order after the variables are written
         "geometry.tooth_width": "tooth_ratio * 2*pi*geometry.stator_gap_radius/geometry.slots"
       },
-      "auto_winding": {"max_fill": 0.55, "max_strands": 3},   # optional: fit the wire to the slot
+      "auto_winding": {"max_fill": 0.55, "max_strands": 3},   # optional: fit the wire to the slot;
+                    # with "target_kv" or "target_no_load_rpm" (number or expression) also the turns
       "duty_cycle": [{"speed_rpm": 600, "torque_Nm": 0.6, "weight": 0.7}, ...],   # optional
       "metrics": {"copper_share": "op_loss_copper_dc_W / op_loss_total_W"},       # optional
       "objectives": [{"metric": "op_efficiency", "sense": "max"}],
@@ -282,6 +283,12 @@ class MotorProblem(Problem):
                                             "target_no_load_rpm"}
             if bad:
                 raise SpecError(f"unknown auto_winding fields {sorted(bad)}")
+            try:
+                for k in ("target_kv", "target_no_load_rpm"):
+                    if self.auto_winding.get(k) is not None:
+                        Expression(self.auto_winding[k])
+            except ExpressionError as exc:
+                raise SpecError(str(exc)) from None
         self.duty_cycle = [dict(pt) for pt in (spec.get("duty_cycle") or [])]
         for pt in self.duty_cycle:
             if "speed_rpm" not in pt or "torque_Nm" not in pt:
@@ -372,7 +379,11 @@ class MotorProblem(Problem):
         if self.auto_winding is not None:
             from ..pmsm.spec import design_winding
             a = self.auto_winding
-            kv, n0 = a.get("target_kv"), a.get("target_no_load_rpm")
+            try:
+                kv, n0 = (None if a.get(k) is None else float(Expression(a[k])(resolve))
+                          for k in ("target_kv", "target_no_load_rpm"))
+            except (ExpressionError, ZeroDivisionError, ValueError) as exc:
+                raise EvaluationError(f"auto_winding: {exc}") from None
             try:
                 d = design_winding(
                     d, target_kv=kv, target_no_load_rpm=n0,

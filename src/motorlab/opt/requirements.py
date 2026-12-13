@@ -3,9 +3,9 @@
 ``spec_from_requirements`` turns "0.6 N m at 600 rpm from 24 V inside 63 mm"
 into a complete, robustly parametrised study for :class:`MotorProblem`: the
 envelope is fixed, all inner dimensions are ratios (so almost every sampled
-design has a valid geometry), the wire is fitted to the slot automatically
-for hand winding and the turn range is centred on the turn count that gives
-the required no-load speed.
+design has a valid geometry), the turns per coil follow from a no-load speed ratio (so
+the voltage always roughly matches the speed) and the wire is fitted to the
+slot automatically for hand winding.
 """
 from __future__ import annotations
 
@@ -233,10 +233,12 @@ def spec_from_requirements(requirements: dict) -> dict:
                         f"{r['max_outer_diameter_mm']:g} mm diameter, {slots} slots / {poles} poles, "
                         f"{r['rotor_type']} rotor, hand wound ({r['skill']})."),
         "base_design": base,
-        "variables": variables + [{"path": "winding.turns_per_coil", "type": "integer",
-                                   "lo": 1, "hi": 400}],
+        "variables": variables + [
+            {"name": "no_load_speed_ratio", "type": "real", "lo": 1.1, "hi": 2.2,
+             "doc": "no-load speed / rated speed; sets the turns per coil (fewer turns = faster)"}],
         "assign": assign,
-        "auto_winding": {"max_fill": skill[0], "max_strands": skill[1]},
+        "auto_winding": {"max_fill": skill[0], "max_strands": skill[1],
+                         "target_no_load_rpm": f"no_load_speed_ratio * {float(n)!r}"},
         "metrics": metrics,
         "objectives": objectives,
         "constraints": constraints,
@@ -244,27 +246,23 @@ def spec_from_requirements(requirements: dict) -> dict:
         "limits": {"max_fill": skill[0], "max_strands": skill[1]},
     }
 
-    # centre the turn range: no-load speed is inversely proportional to turns
+    # turns needed at the centre of the ranges (no-load speed is inversely proportional to turns)
     probe = copy.deepcopy(spec)
     probe.pop("auto_winding")
     pp = MotorProblem(probe)
-    mid = pp.space.decode([0.5] * pp.dim)
-    mid["turns_per_coil"] = 10
     try:
-        machine, drive, thermal = D.load_design(pp.build_design(mid))
+        machine, drive, thermal = D.load_design(pp.build_design(pp.space.decode([0.5] * pp.dim)))
     except ValueError as exc:
         raise SpecError(f"the envelope does not give a valid geometry: {exc}") from None
     from ..pmsm.performance import Performance
     n0 = Performance(machine, drive, thermal).no_load_speed()
-    n_turns = 10 * n0 / (1.3 * n)
-    lo, hi = max(1, int(0.45 * n_turns)), max(3, int(round(1.9 * n_turns)) + 1)
-    spec["variables"][-1].update(lo=lo, hi=hi)
-    spec["base_design"]["winding"]["turns_per_coil"] = min(max(int(round(n_turns)), lo), hi)
+    n_turns = 10 * n0 / (1.5 * n)
+    spec["base_design"]["winding"]["turns_per_coil"] = max(int(round(n_turns)), 1)
     if n_turns < 2.5:
         notes.append("Very few turns per coil are needed (low voltage for this size and speed): "
                      "the turn count is coarse. Consider a higher voltage, fewer poles or a "
                      "delta connection.")
-    if hi > 250:
+    if n_turns > 150:
         notes.append("Hundreds of thin turns per coil are needed (high voltage for this size "
                      "and speed); winding by hand will be slow.")
     g = machine.geom

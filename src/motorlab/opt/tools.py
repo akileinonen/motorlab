@@ -289,7 +289,7 @@ TOOLS = {
     "spec_from_requirements": _tool(
         t_spec_from_requirements,
         "Turn requirements into a complete study specification with a robust geometry "
-        "parametrisation, hand-winding limits and a turn range centred on the required speed. "
+        "parametrisation, hand-winding limits and turns chosen from a no-load speed ratio. "
         "Returns the spec, the assumptions made and notes (read them).",
         {"requirements": {"type": "object", "description": "See requirements_schema."}},
         ["requirements"]),

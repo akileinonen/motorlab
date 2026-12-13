@@ -52,13 +52,13 @@ export function arcFlux(r: Ring, a: number, b: number, R: number, L: number): nu
 /** What a fixed stator window sees while the rotor turns. `pattern` is the
  *  field in the stator frame for the rotor at `rotorAt` degrees; for the rotor
  *  at alpha it is pattern(theta - (alpha - rotorAt)). Returns the flux density
- *  at the window centre and the flux through the window for each alpha. */
+ *  at the window center and the flux through the window for each alpha. */
 export function toothSeries(pattern: Ring, rotorAt: number, alphas: number[], a: number, b: number, R: number, L: number) {
-  const centre = (a + b) / 2;
+  const center = (a + b) / 2;
   const B: number[] = [], flux: number[] = [];
   for (const al of alphas) {
     const d = al - rotorAt;
-    B.push(ringAt(pattern, centre - d));
+    B.push(ringAt(pattern, center - d));
     flux.push(arcFlux(pattern, a - d, b - d, R, L));
   }
   return { B, flux };

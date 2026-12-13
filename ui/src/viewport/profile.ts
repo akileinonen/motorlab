@@ -1,9 +1,9 @@
 // Pure 2D cross-section maths for the 3D view (no three.js here, so it can be
-// unit-tested). Everything is in MILLIMETRES; angles in radians, measured
+// unit-tested). Everything is in MILLIMETERS; angles in radians, measured
 // counter-clockwise from +X when the motor is viewed from +Z.
 //
-// Conventions (same as the core): slot s is centred at 2*pi*s/Qs, tooth s sits
-// between slot s and slot s+1, magnet k is centred at k * pole pitch and even
+// Conventions (same as the core): slot s is centerd at 2*pi*s/Qs, tooth s sits
+// between slot s and slot s+1, magnet k is centerd at k * pole pitch and even
 // k is a north pole.
 import { radiiOf } from "../geometry";
 import type { Geometry } from "../types";
@@ -124,7 +124,7 @@ export function polygonArea(p: Pt[]): number {
   return a / 2;
 }
 
-/** Width of the slot (flank to flank, perpendicular to the slot centre line) at radius r. */
+/** Width of the slot (flank to flank, perpendicular to the slot center line) at radius r. */
 export const slotWidthAt = (d: SectionDims, r: number) => 2 * (r * Math.sin(d.pitch / 2) - (d.w / 2) * Math.cos(d.pitch / 2));
 
 /** Which tooth (if any) contains the point (x, y) of the stator cross-section. */

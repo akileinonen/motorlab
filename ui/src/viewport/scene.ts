@@ -1,4 +1,4 @@
-// three.js scene of the motor. Millimetres, motor axis = Z, angles counter-
+// three.js scene of the motor. Millimeters, motor axis = Z, angles counter-
 // clockwise from +X seen from +Z (the core's convention).
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -123,7 +123,7 @@ export class MotorScene {
   onAnim?: (s: AnimState) => void;
   anim: AnimState | null = null;
   private drive: DriveData | null = null;
-  private fMax = 0; // largest tooth MMF over the period, for a steady colour scale
+  private fMax = 0; // largest tooth MMF over the period, for a steady color scale
   private toothTips: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }[] = [];
   private lastEmit = 0;
 
@@ -215,16 +215,21 @@ export class MotorScene {
       this.needs = false;
       this.renderer.render(this.scene, this.camera);
     }
-    if (spinning) this.raf = requestAnimationFrame(this.frame);
+    // nothing to draw while the pane is hidden; resize() starts the loop again
+    if (spinning && this.host.clientWidth >= 2) this.raf = requestAnimationFrame(this.frame);
   };
 
   resize() {
-    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    if (w < 2 || h < 2) return; // the pane is hidden: keep the last size, the loop idles (see frame)
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
+    const before = this.camera.aspect;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    // a pane that changed shape would crop the motor: keep the viewing direction and fit again
+    if (this.fitted && Math.abs(before - w / h) > 0.02 * before) this.refit();
     this.invalidate();
   }
 
@@ -310,7 +315,7 @@ export class MotorScene {
       this.toothMeshes.push(mk(toothPolygon(d, s), 0.2));
     }
 
-    // tooth-tip tints: thin shells on the gap face of each tooth, coloured by the stator MMF
+    // tooth-tip tints: thin shells on the gap face of each tooth, colored by the stator MMF
     {
       const sg2 = Math.sign(d.Rt - d.Rs) || 1;
       const eps = Math.min(0.05, 0.12 * Math.abs(d.Rs - d.Rm));
@@ -347,7 +352,7 @@ export class MotorScene {
     const rMag = (d.Rr + d.Rm) / 2;
     const magW = ((g.magnet_arc_ratio * 2 * Math.PI) / g.poles) * rMag;
     for (let k = 0; k < g.poles; k++) {
-      // Magnet 0 is magnetised radially outward (the core's field model). Its face on the air gap
+      // Magnet 0 is magnetized radially outward (the core's field model). Its face on the air gap
       // is therefore a north face for an inner rotor and a south face for an outer rotor.
       const north = (k % 2 === 0) === d.inner;
       const mat = std(north ? MATERIAL.magnetN : MATERIAL.magnetS, { roughness: 0.7 });
@@ -443,9 +448,13 @@ export class MotorScene {
     const rSlot = (d.Rb + d.Ry) / 2;
     // tooth labels sit on the yoke-side third of the coil, leaving the gap side for the current arrow
     const rTooth = d.Rb + (d.Rt - d.Rb) * 0.3;
+    // past 36 slots a label per slot is too small to read: number slot 1 and every step-th one, larger
+    const step = d.Q > 36 ? Math.ceil(d.Q / 24) : 1;
+    const big = Math.min(step, 2.4);
     for (let s = 0; s < d.Q; s++) {
-      this.slotLabels.push(mk(String(s + 1), "slot", rSlot, s * d.pitch, sz));
-      if (concentrated) this.toothLabels.push(mk(`T${s + 1}`, "tooth", rTooth, (s + 0.5) * d.pitch, sz * 1.1));
+      if (s % step) continue;
+      this.slotLabels.push(mk(String(s + 1), "slot", rSlot, s * d.pitch, sz * big));
+      if (concentrated) this.toothLabels.push(mk(`T${s + 1}`, "tooth", rTooth, (s + 0.5) * d.pitch, sz * 1.1 * Math.min(big, 1.6)));
     }
   }
 
@@ -575,7 +584,7 @@ export class MotorScene {
       const pp = d.poles / 2;
       const [re, im] = toothHarmonic(F, pp);
       if (Math.hypot(re, im) > 0.02 * this.fMax) {
-        // F ~ cos(pp*(theta - thetaOut)); magnet 0 (outward magnetised) is centred at alpha
+        // F ~ cos(pp*(theta - thetaOut)); magnet 0 (outward magnetized) is centerd at alpha
         const e = -THREE.MathUtils.radToDeg(Math.atan2(im, re)) - pp * alpha;
         lead = ((((e + 180) % 360) + 360) % 360) - 180;
       }

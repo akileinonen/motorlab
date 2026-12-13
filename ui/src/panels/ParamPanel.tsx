@@ -1,5 +1,5 @@
 // Left pane: every input of the design, grouped the way a motor is built.
-// Lengths are stored in metres and edited in millimetres.
+// Lengths are stored in meters and edited in millimeters.
 import { useState } from "react";
 import { useStore } from "../store";
 import { Notice, Section, Segmented } from "../ui";
@@ -9,6 +9,8 @@ import { ComboTable } from "./ComboTable";
 import "./panels.css";
 
 const MM = 1000;
+/** Messages from the core come without capital or full stop. */
+const sentence = (t: string) => { const x = t.trim(); return x ? x[0].toUpperCase() + x.slice(1) + (/[.!?]$/.test(x) ? "" : ".") : ""; };
 const awgOf = (dmm: number) => Math.round(36 - (39 * Math.log(dmm / 0.127)) / Math.log(92));
 const bStatus = (b: number, warn: number, crit: number) => (b > crit ? "critical" : b > warn ? "warning" : "good") as "good" | "warning" | "critical";
 const bWord = { good: "", warning: " (high)", critical: " (saturated)" };
@@ -31,8 +33,8 @@ function WireRow() {
         <Segmented value={system} options={[{ value: "metric", label: "Metric" }, { value: "awg", label: "AWG" }]}
           onChange={(v) => { setSystem(v); setCustom(false); }} />
       </Row>
-      <Row label="Wire diameter" unit="mm" title="Bare copper diameter of one strand, without the enamel.">
-        <select data-testid="param-wire_diameter" aria-label="Wire diameter" value={isCustom ? "custom" : String(match)}
+      <Row label="Wire diameter" unit="mm" htmlFor="p-wire_diameter" title="Bare copper diameter of one strand, without the enamel.">
+        <select id="p-wire_diameter" data-testid="param-wire_diameter" value={isCustom ? "custom" : String(match)}
           onChange={(e) => {
             if (e.target.value === "custom") { setCustom(true); return; }
             setCustom(false);
@@ -110,7 +112,7 @@ export function ParamPanel() {
           </div>
           {invalid && (
             <div data-testid="param-error">
-              <Notice level="error"><b>Invalid design.</b> {evalError}{ev ? " Results still show the last valid design." : ""}</Notice>
+              <Notice level="error"><b>Invalid design.</b> {sentence(evalError ?? "")}{ev ? " Results still show the last valid design." : ""}</Notice>
             </div>
           )}
           {!invalid && ev?.warnings.map((x, i) => (
@@ -119,10 +121,10 @@ export function ParamPanel() {
         </div>
 
         <Section title="Topology">
-          <Num name="slots" label="Slots" value={g.slots} integer min={3} step={3}
+          <Num name="slots" label="Slots" value={g.slots} integer min={3} max={144} step={3}
             title="Number of stator slots (and teeth). Must be a multiple of 3 for a three-phase winding."
             onChange={(v) => pg({ slots: v })} />
-          <Num name="poles" label="Poles" value={g.poles} integer min={2} step={2}
+          <Num name="poles" label="Poles" value={g.poles} integer min={2} max={200} step={2}
             title="Number of rotor magnet poles. Always even: north and south alternate."
             onChange={(v) => pg({ poles: v })} />
           <Sel name="rotor_type" label="Rotor" value={g.rotor_type}
@@ -160,7 +162,7 @@ export function ParamPanel() {
             title="Radial thickness of the stator back iron that closes the flux path behind the slots."
             onChange={(v) => pg({ stator_yoke: v })} />
           <Num name="slot_opening" label="Slot opening" unit="mm" scale={MM} min={0.05} step={0.1} value={g.slot_opening}
-            title="Gap between neighbouring tooth tips. The wire must pass through it; smaller openings reduce cogging."
+            title="Gap between neighboring tooth tips. The wire must pass through it; smaller openings reduce cogging."
             onChange={(v) => pg({ slot_opening: v })} />
           <Num name="tooth_tip_height" label="Tooth tip height" unit="mm" scale={MM} min={0} step={0.1} value={g.tooth_tip_height}
             title="Radial height of the tooth tip (shoe) between the air gap and the slot."
@@ -226,11 +228,11 @@ export function ParamPanel() {
         </Section>
 
         <Section title="Winding">
-          <Num name="turns_per_coil" label="Turns per coil" value={w.turns_per_coil} integer min={1} step={1}
+          <Num name="turns_per_coil" label="Turns per coil" value={w.turns_per_coil} integer min={1} max={2000} step={1}
             title="Number of turns in every coil. More turns lower the Kv and raise the torque per amp."
             onChange={(v) => pw({ turns_per_coil: v })} />
           <WireRow />
-          <Num name="strands" label="Strands in hand" value={w.strands} integer min={1} step={1}
+          <Num name="strands" label="Strands in hand" value={w.strands} integer min={1} max={100} step={1}
             title="Number of wires wound together as one conductor. Several thin strands are easier to wind than one thick wire."
             onChange={(v) => pw({ strands: v })} />
           <Sel name="parallel_paths" label="Parallel paths" value={w.parallel_paths}

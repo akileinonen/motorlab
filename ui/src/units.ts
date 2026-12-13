@@ -1,4 +1,4 @@
-// Display helpers. The design is stored in SI; people read millimetres.
+// Display helpers. The design is stored in SI; people read millimeters.
 export const mm = (m: number) => m * 1e3;
 export const fromMm = (v: number) => v / 1e3;
 

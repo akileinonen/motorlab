@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import "./results.css";
 import { Notice, NumberInput, Stat } from "../ui";
 import type { SimState } from "../useSim";
+import { useStore } from "../store";
 import type { usePlayhead } from "./playhead";
 
 /** Stat tile with a stable test id (the wrapper does not take part in layout). */
@@ -16,6 +17,8 @@ export function Tile(p: { id: string; label: string; value: ReactNode; unit?: st
 /** Keeps the previous render on screen, dimmed, while new data loads. */
 export function SimFrame<T>(p: { state: SimState<T>; children: (data: T) => ReactNode }) {
   const { data, loading, error } = p.state;
+  const offline = useStore((st) => st.serverError !== null);
+  const never = useStore((st) => (st.evaluation === null && st.evalError ? st.evalError : null));
   return (
     <>
       {error && <Notice level="error">{error}</Notice>}
@@ -24,12 +27,16 @@ export function SimFrame<T>(p: { state: SimState<T>; children: (data: T) => Reac
           {loading && <span className="sim-busy"><span className="spinner" /> computing…</span>}
           {p.children(data)}
         </div>
-        : !error && <div className="muted"><span className="spinner" /> Computing…</div>}
+        : !error && (never
+          ? <Notice level="error">Nothing to show yet: the inputs on the left are not a valid motor ({never}). Fix them or load a preset.</Notice>
+          : offline
+          ? <div className="muted">Waiting for the server. This result appears as soon as it is reachable again.</div>
+          : <div className="muted"><span className="spinner" /> Computing…</div>)}
     </>
   );
 }
 
-/** A labelled group of buttons (not a <label>: that would forward clicks to the first button). */
+/** A labeled group of buttons (not a <label>: that would forward clicks to the first button). */
 export function Ctl(p: { label: string; unit?: string; title?: string; children: ReactNode }) {
   return (
     <span className="ctl" role="group" aria-label={p.label} title={p.title}>
@@ -52,7 +59,7 @@ export function NumCtl(p: { label: string; unit?: string; value: number | null; 
 
 export type StatusLevel = "good" | "warning" | "serious" | "critical";
 const ICON: Record<StatusLevel, string> = { good: "✓", warning: "!", serious: "!", critical: "✕" };
-/** A state is never colour alone: icon plus words. */
+/** A state is never color alone: icon plus words. */
 export function Status(p: { level: StatusLevel; children: ReactNode }) {
   return <span className={`status ${p.level}`}><span className="ico" aria-hidden>{ICON[p.level]}</span>{p.children}</span>;
 }

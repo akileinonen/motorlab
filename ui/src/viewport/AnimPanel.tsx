@@ -4,6 +4,7 @@
 // imperatively (refs) so the animation never re-renders React per frame.
 import { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
 import { PHASE_COLOR } from "../colors";
+import { si } from "../units";
 import type { AnimState, DriveData } from "./scene";
 
 export interface AnimPanelHandle { update(s: AnimState): void }
@@ -11,8 +12,8 @@ export interface AnimPanelHandle { update(s: AnimState): void }
 const W = 232, H = 64, PAD = 4;
 const signed = (v: number, digits = 1) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : digits)}`;
 
-export const AnimPanel = forwardRef<AnimPanelHandle, { drive: DriveData; theme: "dark" | "light"; torqueMean: number; mode: string }>(
-  function AnimPanel({ drive, theme, torqueMean, mode }, ref) {
+export const AnimPanel = forwardRef<AnimPanelHandle, { drive: DriveData; theme: "dark" | "light"; torqueMean: number; mode: string; folded?: boolean }>(
+  function AnimPanel({ drive, theme, torqueMean, mode, folded }, ref) {
     const cursor = useRef<SVGLineElement>(null);
     const dots = [useRef<SVGCircleElement>(null), useRef<SVGCircleElement>(null), useRef<SVGCircleElement>(null)];
     const vals = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)];
@@ -40,7 +41,7 @@ export const AnimPanel = forwardRef<AnimPanelHandle, { drive: DriveData; theme: 
           if (vals[k].current) vals[k].current!.textContent = `${signed(i)} A`;
         });
         if (angle.current) angle.current.textContent = `${s.thetaEDeg.toFixed(0)}°`;
-        if (torque.current) torque.current.textContent = s.torque === null ? "–" : `${s.torque.toPrecision(3)} N·m`;
+        if (torque.current) torque.current.textContent = s.torque === null ? "–" : si(s.torque, "N·m");
         if (line.current) {
           const on = s.currents.map((i, k) => ({ k, i })).filter((c) => Math.abs(c.i) > 0.06 * drive.iMax);
           const who = on.length === 3 ? "All three phases carry current"
@@ -53,7 +54,7 @@ export const AnimPanel = forwardRef<AnimPanelHandle, { drive: DriveData; theme: 
     }));
 
     return (
-      <div className="vp-anim" data-testid="vp-anim-panel">
+      <div className={`vp-anim ${folded ? "folded" : ""}`} data-testid="vp-anim-panel" id="vp-anim-panel">
         <div className="hd">
           <span>Phase currents over one electrical turn</span>
           <span className="muted">{mode === "six_step" ? "six-step" : "sine"} drive</span>

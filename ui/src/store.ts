@@ -22,7 +22,7 @@ export interface ViewOptions {
   showLabels: boolean; // slot / tooth numbers
   showAxes: boolean;
   phaseVisible: Record<PhaseName, boolean>;
-  colorBy: "phase" | "direction"; // coil colouring
+  colorBy: "phase" | "direction"; // coil coloring
   explode: number; // 0..1 axial separation of rotor and stator
   sectionCut: boolean; // cut the model in half to show the cross-section
   rotorAngleDeg: number; // mechanical
@@ -55,6 +55,13 @@ interface State {
   past: Design[];
   future: Design[];
   /** Web preview only: where the numbers come from (see preview.ts). */
+  /** Which pane fills the window, if any. */
+  maximized: null | "view" | "results";
+  setMaximized(m: null | "view" | "results"): void;
+  /** Try the server again now (after an outage). */
+  retry(): void;
+  /** A result request could not reach the server: show the outage and keep retrying. */
+  reportServerDown(message: string): void;
   previewMode: PreviewMode;
   /** Bumped when the backend changes, so cached results are fetched again. */
   backendEpoch: number;
@@ -87,6 +94,9 @@ export const defaultView: ViewOptions = {
 let timer: ReturnType<typeof setTimeout> | undefined;
 let inflight: AbortController | undefined;
 let seq = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+const RETRY_MS = 3000;
+let subscribed = false;
 
 function loadSaved(): Design | null {
   try {
@@ -100,15 +110,22 @@ function loadSaved(): Design | null {
 
 /** Fill fields that a saved or imported design lacks from the defaults. */
 export function completeDesign(d: Partial<Design>, base: Design): Design {
+  // only the fields the server knows: a file from another version must not make the design invalid for good
+  const known = <T extends object>(ref: T, src: unknown): T => {
+    const out = { ...ref } as Record<string, unknown>;
+    if (src && typeof src === "object") for (const k of Object.keys(ref)) if (k in (src as object)) out[k] = (src as Record<string, unknown>)[k];
+    return out as T;
+  };
+  const str = (v: unknown, fallback: string) => (typeof v === "string" && v ? v : fallback);
   return {
     machine_type: "spm",
-    geometry: { ...base.geometry, ...(d.geometry ?? {}) },
-    winding: { ...base.winding, ...(d.winding ?? {}) },
-    magnet: d.magnet ?? base.magnet,
-    steel: d.steel ?? base.steel,
-    rotor_steel: d.rotor_steel ?? base.rotor_steel,
-    drive: { ...base.drive, ...(d.drive ?? {}) },
-    thermal: { ...base.thermal, ...(d.thermal ?? {}) },
+    geometry: known(base.geometry, d.geometry),
+    winding: known(base.winding, d.winding),
+    magnet: str(d.magnet, base.magnet),
+    steel: str(d.steel, base.steel),
+    rotor_steel: str(d.rotor_steel, base.rotor_steel),
+    drive: known(base.drive, d.drive),
+    thermal: known(base.thermal, d.thermal),
   };
 }
 
@@ -125,14 +142,21 @@ export const useStore = create<State>((set, get) => {
     inflight?.abort();
     const ctl = (inflight = new AbortController());
     const my = ++seq;
-    set({ evalStatus: "loading" });
+    if (!get().serverError) set({ evalStatus: "loading" });
     try {
       const evaluation = await api.evaluate(design, ctl.signal);
       if (my !== seq) return;
-      set({ evaluation, evalStatus: "ok", evalError: null, stale: false, serverError: null });
+      // back after an outage: results fetched meanwhile failed, so fetch them again
+      const back = get().serverError !== null;
+      set({ evaluation, evalStatus: "ok", evalError: null, stale: false, serverError: null,
+        backendEpoch: get().backendEpoch + (back ? 1 : 0) });
     } catch (e) {
       if ((e as Error).name === "AbortError" || my !== seq) return;
-      if (e instanceof ApiError && e.kind === "network") set({ evalStatus: "error", serverError: e.message });
+      if (e instanceof ApiError && e.kind === "network") {
+        set({ evalStatus: "error", serverError: e.message });
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(run, RETRY_MS); // keep trying quietly until the server is back
+      }
       else set({ evalStatus: "error", evalError: (e as Error).message, serverError: null });
     }
   }
@@ -154,10 +178,18 @@ export const useStore = create<State>((set, get) => {
     catalog: null, serverError: null, design: null, evaluation: null, evalStatus: "idle",
     evalError: null, stale: false, view: defaultView, selection: null, hover: null, tab: "summary",
     theme: (typeof localStorage !== "undefined" && (localStorage.getItem(LS_THEME) as "dark" | "light")) || "dark",
-    past: [], future: [], previewMode: previewMode(), backendEpoch: 0,
+    past: [], future: [], previewMode: previewMode(), backendEpoch: 0, maximized: null,
+    setMaximized: (maximized) => set({ maximized }),
+    retry() { clearTimeout(retryTimer); if (get().design) void run(); else void get().init(); },
+    reportServerDown(message) {
+      if (get().serverError) return;
+      set({ serverError: message });
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(run, RETRY_MS);
+    },
 
     async init() {
-      onPreviewChange(() => {
+      if (!subscribed) subscribed = true, onPreviewChange(() => {
         const was = get().previewMode;
         set({ previewMode: previewMode() });
         if (previewMode() === "live" && was !== "live") { set({ backendEpoch: get().backendEpoch + 1 }); schedule(0); }
@@ -170,6 +202,8 @@ export const useStore = create<State>((set, get) => {
         schedule(0);
       } catch (e) {
         set({ serverError: (e as Error).message });
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => { if (!get().design) void get().init(); }, RETRY_MS);
       }
     },
     setDesign: (d, opts) => commit(d, opts?.history ?? true),

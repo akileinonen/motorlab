@@ -32,24 +32,24 @@ describe("tooth flux", () => {
   const period = 360 / p;
   const ring: Ring = { y: Array.from({ length: N }, (_, j) => B * Math.cos((p * Math.PI / 180) * (-period / 2 + (j * period) / (N - 1)))), x0: -period / 2, period };
   const pitch = 360 / Q;
-  it("matches 2 B R L sin(p pitch / 2) / p for a window centred on the pole", () => {
+  it("matches 2 B R L sin(p pitch / 2) / p for a window centerd on the pole", () => {
     const exact = (2 * B * R * L * Math.sin((p * pitch * Math.PI) / 360)) / p;
     expect(arcFlux(ring, -pitch / 2, pitch / 2, R, L)).toBeCloseTo(exact, 8);
     expect(Math.abs(arcFlux(ring, -pitch / 2, pitch / 2, R, L) / exact - 1)).toBeLessThan(1e-3);
   });
-  it("ringAt is periodic and peaks at the pole centre", () => {
+  it("ringAt is periodic and peaks at the pole center", () => {
     expect(ringAt(ring, 0)).toBeCloseTo(B, 6);
     expect(ringAt(ring, period)).toBeCloseTo(B, 6);
     expect(ringAt(ring, period / 2)).toBeCloseTo(-B, 6);
   });
-  it("a tooth sees peak flux when a north pole is centred on it", () => {
+  it("a tooth sees peak flux when a north pole is centerd on it", () => {
     const a = 0, b = pitch; // tooth 1 lies between slot 1 (0 deg) and slot 2
     const alphas = Array.from({ length: 181 }, (_, k) => (k * period) / 180);
     const t = toothSeries(ring, 0, alphas, a, b, R, L);
     const kMax = t.flux.indexOf(Math.max(...t.flux));
-    expect(Math.abs(alphas[kMax] - pitch / 2)).toBeLessThan(period / 180); // rotor north at the tooth centre
+    expect(Math.abs(alphas[kMax] - pitch / 2)).toBeLessThan(period / 180); // rotor north at the tooth center
     expect(t.B[kMax]).toBeCloseTo(B, 2);
-    // flux follows the closed form R L B (2/p) sin(p pitch/2) cos(p (centre - alpha))
+    // flux follows the closed form R L B (2/p) sin(p pitch/2) cos(p (center - alpha))
     const amp = (2 * B * R * L * Math.sin((p * pitch * Math.PI) / 360)) / p;
     for (let k = 0; k < alphas.length; k += 15) {
       expect(t.flux[k]).toBeCloseTo(amp * Math.cos((p * Math.PI / 180) * (pitch / 2 - alphas[k])), 7);

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "./store";
 import type { Design } from "./types";
+import { ApiError } from "./api";
 
 export interface SimState<T> {
   data: T | null;
@@ -43,7 +44,11 @@ export function useSim<T, O>(
           setState({ data, loading: false, error: null });
         },
         (e: Error) => {
-          if (e.name !== "AbortError") setState((s) => ({ data: s.data, loading: false, error: e.message }));
+          if (e.name === "AbortError") return;
+          // an outage is shown once, by the app banner, and results are fetched again when the server is back
+          const down = e instanceof ApiError && e.kind === "network";
+          if (down) useStore.getState().reportServerDown(e.message);
+          setState((s) => ({ data: s.data, loading: false, error: down ? null : e.message }));
         },
       );
     }, 120);

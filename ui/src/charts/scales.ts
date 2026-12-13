@@ -1,4 +1,4 @@
-// Pure helpers shared by the charts: ticks, lookup, colour ramps, contour
+// Pure helpers shared by the charts: ticks, lookup, color ramps, contour
 // assembly, CSV. No DOM access here, so everything is unit-tested.
 import { ticks as d3ticks, nice as d3nice } from "d3-array";
 import { contours as d3contours } from "d3-contour";
@@ -6,7 +6,7 @@ import { DIVERGING, SEQ_BLUE } from "../colors";
 
 export type Theme = "dark" | "light";
 
-/** Colours the canvas renderers need (canvas cannot read CSS variables cheaply). Mirrors theme.css. */
+/** Colors the canvas renderers need (canvas cannot read CSS variables cheaply). Mirrors theme.css. */
 export const TOKENS: Record<Theme, { surface: string; text: string; textSecondary: string; grid: string; border: string }> = {
   dark: { surface: "#191919", text: "#efefef", textSecondary: "#9c9c9c", grid: "#2c3037", border: "#32363e" },
   light: { surface: "#ffffff", text: "#191919", textSecondary: "#666666", grid: "#e4e6ea", border: "#d5d8de" },
@@ -88,7 +88,7 @@ export function hexToRgb(hex: string): [number, number, number] {
 }
 const toHex = (c: number[]) => "#" + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("");
 
-/** Piecewise-linear colour through equally spaced stops; t is clamped to [0, 1]. */
+/** Piecewise-linear color through equally spaced stops; t is clamped to [0, 1]. */
 export function rampRgb(stops: string[], t: number): [number, number, number] {
   const u = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0)) * (stops.length - 1);
   const i = Math.min(stops.length - 2, Math.floor(u));
@@ -100,7 +100,7 @@ export function rampRgb(stops: string[], t: number): [number, number, number] {
 /** Sequential stops for a theme: the "near zero" end recedes toward the surface
  *  (lightest step on a light surface, darkest step on a dark one). */
 export const sequentialStops = (theme: Theme) => (theme === "light" ? SEQ_BLUE : [...SEQ_BLUE].reverse());
-/** Diverging stops: negative pole, neutral grey midpoint, positive pole. */
+/** Diverging stops: negative pole, neutral gray midpoint, positive pole. */
 export const divergingStops = (theme: Theme) => [DIVERGING.neg, DIVERGING.mid[theme], DIVERGING.pos];
 
 export interface ColorScale {

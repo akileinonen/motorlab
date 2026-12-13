@@ -12,12 +12,12 @@ export interface HeatmapProps {
   y: number[]; // [rows], ascending, evenly spaced
   values: (number | null)[][]; // [rows][cols]; null = no data (infeasible)
   kind?: "sequential" | "diverging";
-  domain?: [number, number]; // colour domain; values outside are clamped
+  domain?: [number, number]; // color domain; values outside are clamped
   xLabel: string;
   yLabel: string;
   xUnit?: string;
   yUnit?: string;
-  valueLabel: string; // colour bar title, with unit
+  valueLabel: string; // color bar title, with unit
   valueName?: string; // name in the tooltip
   format?: (v: number) => string;
   contours?: number[];
@@ -61,7 +61,7 @@ export function Heatmap(p: HeatmapProps) {
     c.width = Math.round(iw * dpr); c.height = Math.round(ih * dpr);
     c.style.width = `${iw}px`; c.style.height = `${ih}px`;
     const ctx = c.getContext("2d")!;
-    // colours per cell; row 0 (lowest y) goes to the bottom of the image
+    // colors per cell; row 0 (lowest y) goes to the bottom of the image
     const rgbs: ([number, number, number] | null)[] = new Array(rows * cols);
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) rgbs[(rows - 1 - i) * cols + j] = scale.rgb(p.values[i]?.[j]);
     const paint = (cells: ([number, number, number] | null)[]) => {
@@ -76,7 +76,7 @@ export function Heatmap(p: HeatmapProps) {
     ctx.clearRect(0, 0, c.width, c.height);
     if (p.smooth) {
       // Interpolate between samples, but never paint outside the cells that hold data:
-      // spread edge colours one cell outward first, then cut back with a crisp mask.
+      // spread edge colors one cell outward first, then cut back with a crisp mask.
       const spread = rgbs.slice();
       for (let k = 0; k < rows * cols; k++) {
         if (rgbs[k]) continue;
@@ -122,7 +122,7 @@ export function Heatmap(p: HeatmapProps) {
       legend={(p.overlays ?? []).length + (contours.length ? 1 : 0) > 1 || (p.overlays ?? []).length ? [
         ...(p.overlays ?? []).map((o) => ({ name: o.name, color: "var(--text-primary)" })),
         ...(contours.length ? [{ name: "Iso-lines", color: "var(--text-secondary)" }] : []),
-        { name: "No colour: outside the limits", color: "var(--border)", shape: "rect" as const },
+        { name: "No color: outside the limits", color: "var(--border)", shape: "rect" as const },
       ] : undefined}>
       <div className="chart-body" ref={ref} style={{ height }}>
         <canvas ref={canvas} style={{ left: M.left, top: M.top }} />

@@ -52,7 +52,11 @@ export function WindingGuide() {
   const key = ev ? checklistKey(ev.winding, ev.plan) : "motorlab.windcheck.none";
   const check = useChecklist(key);
 
-  if (!ev || !guide) return <div className="pad muted"><span className="spinner" /> Waiting for a valid design…</div>;
+  if (!ev || !guide) {
+    return evalError
+      ? <div className="pad"><Notice level="error">No winding guide yet: the inputs on the left are not a valid motor ({evalError}). Fix them or load a preset.</Notice></div>
+      : <div className="pad muted"><span className="spinner" /> Computing…</div>;
+  }
   const { winding: w, plan, design } = ev;
   const g = design.geometry;
   const phaseFilter: "all" | PhaseName = selection?.kind === "phase" ? selection.phase : "all";
@@ -61,7 +65,6 @@ export function WindingGuide() {
 
   return (
     <div className="winding-guide" data-testid="winding-guide" style={{ opacity: stale && evalError ? 0.6 : 1 }}>
-      {evalError && <Notice level="warning">The current inputs are invalid, so this guide still shows the last valid design.</Notice>}
       <div className="row no-print" style={{ justifyContent: "space-between" }}>
         <h3 style={{ margin: 0 }}>Hand-winding guide · {w.slots} slots / {w.poles} poles</h3>
         <button className="btn" onClick={() => window.print()} data-testid="winding-print">Print</button>
@@ -80,7 +83,7 @@ export function WindingGuide() {
           <Fact k="Strands in hand" v={plan.strands_in_hand} title="Number of wires wound together as one conductor." />
           <Fact k="Parallel paths" v={plan.parallel_paths} />
           <Fact k="Connection" v={plan.connection === "star" ? "Star (Y)" : "Delta (Δ)"} />
-          <Fact k="Winding factor" v={fmt(w.winding_factor_fundamental, 4)} title="Share of the magnet flux that the winding actually links (fundamental)." />
+          <Fact k="Winding factor" v={w.winding_factor_fundamental.toFixed(3)} title="Share of the magnet flux that the winding actually links (fundamental)." />
           <Fact k="Mean turn length" v={`${fmt(plan.mean_turn_length_mm, 3)} mm`} />
           <Fact k="Wire per coil" v={`${fmt(plan.wire_length_per_coil_m, 3)} m${plan.strands_in_hand > 1 ? " per strand" : ""}`} />
           <Fact k="Wire per phase" v={`${fmt(plan.wire_length_per_phase_m, 3)} m`} title="All strands of all coils of one phase." />
@@ -113,9 +116,12 @@ export function WindingGuide() {
               onChange={(v) => setSelection(v === "all" ? null : { kind: "phase", phase: v })} />
           </span>
         </div>
-        <div className="wg-diagram-wrap">
+        {/* many slots need more pixels than the pane has: the diagram keeps a readable size and scrolls */}
+        <div className="wg-diagram-wrap" tabIndex={g.slots > 24 ? 0 : undefined} data-testid="winding-diagram-wrap"
+          style={{ ["--wd-min" as string]: g.slots > 24 ? `${Math.min(1100, g.slots * 22)}px` : "0px" }}>
           <WindingDiagram geometry={g} winding={w} />
         </div>
+        {g.slots > 24 && <div className="hint no-print" style={{ textAlign: "center" }}>With {g.slots} slots the diagram is drawn large: scroll it, or maximize the results with ⤢ at the top right.</div>}
         <div className="wg-legend">
           <span><span className="phase-dot phase-A" />Phase A</span>
           <span><span className="phase-dot phase-B" />Phase B</span>

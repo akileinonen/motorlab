@@ -1,6 +1,7 @@
 // Controls local to the parameter panel. `Num` is the shared NumberInput
 // behaviour plus a label, a tooltip and a stable data-testid on the input.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { NumberInput } from "../ui";
 
 export interface NumProps {
   name: string; // field name; the input gets data-testid="param-<name>"
@@ -22,43 +23,17 @@ export interface NumProps {
 }
 
 export function NumInput(props: Omit<NumProps, "label" | "unit">) {
-  const { value, onChange, scale = 1, step, min, max, integer, digits = 5, check } = props;
-  const shown = value === null || value === undefined ? "" : String(Number((value * scale).toPrecision(digits)));
-  const [text, setText] = useState(shown);
-  const focused = useRef(false);
-  useEffect(() => { if (!focused.current) setText(shown); }, [shown]);
-  const ok = (t: string) => {
-    const v = Number(t.replace(",", "."));
-    return t.trim() !== "" && Number.isFinite(v) && (!integer || Number.isInteger(v))
-      && (min === undefined || v >= min) && (max === undefined || v <= max) && (!check || check(v));
-  };
   return (
-    <input
-      type="number"
-      data-testid={`param-${props.name}`}
-      aria-label={props.title ? `${props.name}: ${props.title}` : props.name}
-      className={ok(text) || text === "" ? "" : "invalid"}
-      value={text}
-      step={step ?? "any"}
-      min={min}
-      max={max}
-      disabled={props.disabled}
-      placeholder={props.placeholder}
-      onFocus={() => { focused.current = true; }}
-      onBlur={() => { focused.current = false; setText(shown); }}
-      onChange={(e) => {
-        const t = e.target.value;
-        setText(t);
-        if (ok(t)) onChange(Number(t.replace(",", ".")) / scale);
-      }}
-    />
+    <NumberInput id={`p-${props.name}`} data-testid={`param-${props.name}`} value={props.value} onChange={props.onChange}
+      scale={props.scale} step={props.step} min={props.min} max={props.max ?? (props.integer ? 5000 : 1e5)} integer={props.integer} digits={props.digits}
+      disabled={props.disabled} placeholder={props.placeholder} check={props.check} />
   );
 }
 
-export function Row(props: { label: string; title: string; unit?: string; children: ReactNode }) {
+export function Row(props: { label: string; title: string; unit?: string; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="field" title={props.title}>
-      <label>{props.label}</label>
+      <label htmlFor={props.htmlFor}>{props.label}</label>
       <div className="control">
         {props.children}
         <span className="unit">{props.unit ?? ""}</span>
@@ -69,7 +44,7 @@ export function Row(props: { label: string; title: string; unit?: string; childr
 
 export function Num(props: NumProps) {
   return (
-    <Row label={props.label} title={props.title} unit={props.unit}>
+    <Row label={props.label} title={props.title} unit={props.unit} htmlFor={`p-${props.name}`}>
       <NumInput {...props} />
     </Row>
   );
@@ -81,8 +56,8 @@ export function Sel<T extends string | number>(props: {
 }) {
   const numeric = typeof props.value === "number";
   return (
-    <Row label={props.label} title={props.title} unit={props.unit}>
-      <select data-testid={`param-${props.name}`} aria-label={props.label} value={String(props.value)}
+    <Row label={props.label} title={props.title} unit={props.unit} htmlFor={`p-${props.name}`}>
+      <select id={`p-${props.name}`} data-testid={`param-${props.name}`} value={String(props.value)}
         onChange={(e) => props.onChange((numeric ? Number(e.target.value) : e.target.value) as T)}>
         {props.options.map((o) => <option key={String(o.value)} value={String(o.value)} title={o.title}>{o.label}</option>)}
       </select>
@@ -108,9 +83,9 @@ export function Derived(props: { label: string; value: ReactNode; title?: string
 export function AutoNum(props: Omit<NumProps, "value" | "onChange"> & { value: number | null; fallback: number; onChange: (v: number | null) => void }) {
   const auto = props.value === null;
   return (
-    <Row label={props.label} title={props.title} unit={props.unit}>
+    <Row label={props.label} title={props.title} unit={props.unit} htmlFor={`p-${props.name}`}>
       <label className="auto" title="Auto: let the model estimate this value">
-        <input type="checkbox" checked={auto} data-testid={`param-${props.name}-auto`}
+        <input type="checkbox" checked={auto} data-testid={`param-${props.name}-auto`} aria-label={`${props.label}: estimate automatically`}
           onChange={(e) => props.onChange(e.target.checked ? null : props.fallback)} />auto
       </label>
       <NumInput {...props} value={props.value} disabled={auto} placeholder="auto" onChange={(v) => props.onChange(v)} />

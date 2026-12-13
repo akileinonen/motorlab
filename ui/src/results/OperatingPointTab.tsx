@@ -35,8 +35,8 @@ function View({ r, thermal }: { r: OperatingPoint; thermal: boolean }) {
           </Status>
           : <Status level="good">Can be held continuously: temperatures settle below the limits</Status>)}
         {r.demag.safe
-          ? <Status level="good">Magnets safe from demagnetisation (margin {fmt(r.demag.margin_T, 2)} T)</Status>
-          : <Status level="critical">Demagnetisation risk: magnet flux density falls {fmt(-r.demag.margin_T, 2)} T below the knee at {fmt(r.T_magnet_C, 3)} °C</Status>}
+          ? <Status level="good">Magnets safe from demagnetization (margin {fmt(r.demag.margin_T, 2)} T)</Status>
+          : <Status level="critical">Demagnetization risk: magnet flux density falls {fmt(-r.demag.margin_T, 2)} T below the knee at {fmt(r.T_magnet_C, 3)} °C</Status>}
       </div>
       <div className="stat-grid">
         <Tile id="op-power" label="Output power" value={si(r.power_out_W, "W")} sub={`${si(r.power_in_W, "W")} electrical in`} />

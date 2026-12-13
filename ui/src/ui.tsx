@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /** Numeric input that edits in display units. `scale` converts stored -> shown
- *  (e.g. 1000 for metres shown as mm). Commits on every valid keystroke, so
- *  the model follows while typing; invalid text is kept but flagged. */
+ *  (e.g. 1000 for meters shown as mm). Commits on every valid keystroke, so
+ *  the model follows while typing; invalid text is kept but flagged and never
+ *  reaches the model. A decimal comma is read as a decimal point. Arrow keys step. */
 export function NumberInput(props: {
   value: number | null;
   onChange: (v: number) => void;
@@ -14,37 +15,68 @@ export function NumberInput(props: {
   integer?: boolean;
   digits?: number;
   placeholder?: string;
+  disabled?: boolean;
+  check?: (v: number) => boolean;
   "aria-label"?: string;
+  "data-testid"?: string;
   id?: string;
 }) {
-  const { value, onChange, scale = 1, step, min, max, integer, digits = 5 } = props;
+  const { value, onChange, scale = 1, step, min, max, integer, digits = 5, check } = props;
   const shown = value === null || value === undefined ? "" : String(Number((value * scale).toPrecision(digits)));
   const [text, setText] = useState(shown);
   const focused = useRef(false);
-  useEffect(() => { if (!focused.current) setText(shown); }, [shown]);
-  const parsed = Number(text.replace(",", "."));
-  const valid = text.trim() !== "" && Number.isFinite(parsed) && (!integer || Number.isInteger(parsed))
-    && (min === undefined || parsed >= min) && (max === undefined || parsed <= max);
+  const parse = (t: string) => (/^\s*[-+]?(\d+([.,]\d*)?|[.,]\d+)(e[-+]?\d+)?\s*$/i.test(t) ? Number(t.trim().replace(",", ".")) : NaN);
+  // follow the model, except while the user is typing the very value the model already has ("1." or "1,50")
+  useEffect(() => {
+    setText((t) => (focused.current && shown !== "" && Math.abs(parse(t) - Number(shown)) <= 1e-9 * Math.abs(Number(shown)) ? t : shown));
+  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ok = (v: number) => Number.isFinite(v) && (!integer || Number.isInteger(v))
+    && (min === undefined || v >= min) && (max === undefined || v <= max) && (!check || check(v));
+  const why = () => {
+    const v = parse(text);
+    if (text.trim() === "") return "";
+    if (!Number.isFinite(v)) return "Not a number.";
+    if (integer && !Number.isInteger(v)) return "Must be a whole number.";
+    if (min !== undefined && v < min) return `Must be at least ${min}.`;
+    if (max !== undefined && v > max) return `Must be at most ${max}.`;
+    return check && !check(v) ? "This value is not allowed here." : "";
+  };
+  const problem = why();
+  const commit = (t: string) => { setText(t); const v = parse(t); if (ok(v)) onChange(v / scale); };
   return (
     <input
       id={props.id}
-      type="number"
+      type="text"
+      inputMode={integer ? "numeric" : "decimal"}
+      autoComplete="off"
+      spellCheck={false}
+      role="spinbutton"
+      aria-valuenow={Number.isFinite(parse(text)) ? parse(text) : undefined}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-invalid={problem ? true : undefined}
       aria-label={props["aria-label"]}
-      className={valid || text === "" ? "" : "invalid"}
+      data-testid={props["data-testid"]}
+      className={problem ? "num invalid" : "num"}
+      title={problem || undefined}
       value={text}
-      step={step ?? "any"}
-      min={min}
-      max={max}
+      disabled={props.disabled}
       placeholder={props.placeholder}
-      onFocus={() => { focused.current = true; }}
+      onFocus={(e) => { focused.current = true; e.currentTarget.select(); }}
       onBlur={() => { focused.current = false; setText(shown); }}
-      onChange={(e) => {
-        const t = e.target.value;
-        setText(t);
-        const v = Number(t.replace(",", "."));
-        const ok = t.trim() !== "" && Number.isFinite(v) && (!integer || Number.isInteger(v))
-          && (min === undefined || v >= min) && (max === undefined || v <= max);
-        if (ok) onChange(v / scale);
+      onChange={(e) => commit(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") { e.currentTarget.blur(); return; }
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault();
+        const cur = parse(text);
+        const base = Number.isFinite(cur) ? cur : Number(shown) || 0;
+        const st = step ?? (integer ? 1 : Math.max(Math.abs(base) / 20, 1e-6));
+        let next = base + (e.key === "ArrowUp" ? st : -st) * (e.shiftKey ? 10 : 1);
+        if (step || integer) next = Math.round(next / st) * st;
+        if (min !== undefined) next = Math.max(min, next);
+        if (max !== undefined) next = Math.min(max, next);
+        commit(String(Number(next.toPrecision(digits))));
       }}
     />
   );

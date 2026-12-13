@@ -48,7 +48,7 @@ export function PolarFieldMap(p: {
   const nR = map.r_m.length, nT = thetaDeg.length;
   const r0 = map.r_m[0], r1 = map.r_m[nR - 1];
   const th0 = thetaDeg[0], span = thetaDeg[nT - 1] - thetaDeg[0];
-  const thC = th0 + span / 2; // rotor (north pole centre) position of the data
+  const thC = th0 + span / 2; // rotor (north pole center) position of the data
   const full = span >= 359.5;
   const thMid = full ? 90 : thC; // the mid angle of a sector points up
   const half = ((full ? 180 : span / 2) * Math.PI) / 180;
@@ -64,7 +64,7 @@ export function PolarFieldMap(p: {
   const rotorInside = Math.abs(map.R_r - r0) < Math.abs(map.R_r - r1);
   const marks = !!p.stator && p.stator.slots >= 3;
 
-  // bounding box of the sector in metres, origin at the machine axis, y up
+  // bounding box of the sector in meters, origin at the machine axis, y up
   const wide = full || half >= Math.PI / 2;
   const bx = wide ? r1 : r1 * Math.sin(half);
   const yTop = r1, yBot = wide ? -r1 : r0 * Math.cos(half);
@@ -98,7 +98,7 @@ export function PolarFieldMap(p: {
   /** samples the pattern has moved forward for an offset in degrees */
   const shiftOf = (offsetDeg: number) => (offsetDeg / span) * (nT - 1);
 
-  // ---- raster: geometry of every pixel is computed once, each frame only looks up colours
+  // ---- raster: geometry of every pixel is computed once, each frame only looks up colors
   const raster = useMemo(() => {
     if (width <= 0) return null;
     const dpr = Math.min(2, (typeof window !== "undefined" && window.devicePixelRatio) || 1);

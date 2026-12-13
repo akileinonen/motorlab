@@ -128,7 +128,7 @@ function FieldCharts(p: { f: FieldResult; theme: "dark" | "light"; geom: Geometr
       {tooth && (
         <div className="two-col">
           <LineChart testId="chart-tooth-b" title="What tooth 1 sees: flux density" height={170}
-            subtitle={`Radial B at the centre of tooth 1 (${fmt(tooth.pitch / 2, 3)}° on the stator) while the rotor turns one electrical period`}
+            subtitle={`Radial B at the center of tooth 1 (${fmt(tooth.pitch / 2, 3)}° on the stator) while the rotor turns one electrical period`}
             x={tooth.alphas} xLabel="Rotor angle (deg mechanical)" xUnit="° mechanical" yLabel="Flux density (T)" yUnit="T" zeroLine digits={3}
             cursorX={cursor} series={[{ name: "Radial B at tooth 1", color: SERIES[theme][0], y: tooth.B }]} />
           <LineChart testId="chart-tooth-flux" title="What tooth 1 sees: flux through the tooth" height={170}

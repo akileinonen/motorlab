@@ -71,7 +71,7 @@ describe("slot ampere-turns and tooth MMF", () => {
   });
 
   it("stator poles lead the magnets by a quarter electrical period (torque in +theta)", () => {
-    // Outer rotor, sine drive, gamma = 0. Magnet 0 (centred at alpha) is magnetised radially
+    // Outer rotor, sine drive, gamma = 0. Magnet 0 (centerd at alpha) is magnetized radially
     // outward in the core's field model, so in an outrunner its gap face is a SOUTH face. It is
     // pulled forward by a stator pole that also drives flux outward (a north pole seen from the
     // gap) sitting a quarter of a pole-pair pitch ahead of it.
@@ -80,7 +80,7 @@ describe("slot ampere-turns and tooth MMF", () => {
       const i = { A: sampleWave(wave.phase_current_A[0], alphaDeg, period), B: sampleWave(wave.phase_current_A[1], alphaDeg, period), C: sampleWave(wave.phase_current_A[2], alphaDeg, period) };
       const pol = toothMmf(e.winding.coils, Q, 1, i).map((f) => gapPolarity(f, false));
       const [re, im] = toothHarmonic(pol, p);
-      // polarity ~ cos(p*(theta - theta_N)): stator north pole centred at theta_N
+      // polarity ~ cos(p*(theta - theta_N)): stator north pole centerd at theta_N
       const thetaN = (-Math.atan2(im, re) / p) * (180 / Math.PI);
       const lead = (((thetaN - alphaDeg) % period) + period) % period;
       expect(lead / period).toBeCloseTo(0.25, 1);

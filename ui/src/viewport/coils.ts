@@ -1,4 +1,4 @@
-// Coil solids for the 3D view. Millimetres, motor axis = Z.
+// Coil solids for the 3D view. Millimeters, motor axis = Z.
 //
 // Two builders:
 //  * toothCoil  - a tooth-wound coil (span 1): the trapezoidal half-slot (or
@@ -6,7 +6,7 @@
 //    copper hugs the tooth flanks and never enters the iron.
 //  * lapCoil    - a distributed coil (span > 1) drawn as a diamond coil: go side
 //    in the layer at the slot bottom, return side in the layer at the gap, end
-//    turns rising to a knuckle where the coil changes layer. Neighbouring
+//    turns rising to a knuckle where the coil changes layer. Neighboring
 //    coils then nest like a real lap winding instead of intersecting.
 //
 // Current direction (core convention, right-handed linkage psi = L (A_go -
@@ -69,7 +69,7 @@ function racetrack(a: number, c: number, rc: number, seg = 6): { p: [number, num
 
 /**
  * Tooth-wound coil around tooth `s`.
- * layers = 2: the coil takes the half of each neighbouring slot next to its tooth.
+ * layers = 2: the coil takes the half of each neighboring slot next to its tooth.
  * layers = 1: it takes the whole slot on both sides.
  */
 export function toothCoil(d: SectionDims, s: number, layers: number, endClear: number): CoilSolid {
@@ -103,7 +103,7 @@ export function toothCoil(d: SectionDims, s: number, layers: number, endClear: n
     return [at(u1, 0), at(u1, t1), at(u2, t2), at(u2, 0)];
   });
   const geometry = loft(rings);
-  // faces must point away from the band's centre line; test with one known vertex
+  // faces must point away from the band's center line; test with one known vertex
   fixWinding(geometry, rings);
   // arrow on the gap-side part of the end-turn face (the tooth label sits on the yoke side)
   const fa = 0.72;
@@ -155,7 +155,7 @@ export function lapCoil(d: SectionDims, a: number, span: number, layers: number,
     return Math.max(0.3, Math.min(slotWidthAt(d, r1), slotWidthAt(d, r2)) * 0.86);
   };
   const hbSlotGo = widthAt(fSlotGo, hrSlot) / 2, hbSlotRet = widthAt(fSlotRet, hrSlot) / 2;
-  // in the end turns the bundle must fit between its neighbours: pitch * sin(alpha) >= width
+  // in the end turns the bundle must fit between its neighbors: pitch * sin(alpha) >= width
   const rArm = Math.min(rAt(fGo), rAt(fRet));
   const pitchLen = rArm * d.pitch;
   const hbArm = Math.min(hbSlotGo, hbSlotRet, 0.42 * pitchLen);

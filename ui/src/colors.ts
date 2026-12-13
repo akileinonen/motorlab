@@ -1,6 +1,6 @@
-// Colours shared by the 3D view, the winding diagram and the charts.
-// Phase colours are the first three categorical slots of the palette, which
-// stay distinguishable for colour-blind readers in any pairing.
+// Colors shared by the 3D view, the winding diagram and the charts.
+// Phase colors are the first three categorical slots of the palette, which
+// stay distinguishable for color-blind readers in any pairing.
 import type { PhaseName } from "./types";
 
 export const PHASE_COLOR: Record<"dark" | "light", Record<PhaseName, string>> = {

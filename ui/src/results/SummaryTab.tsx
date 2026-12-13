@@ -13,7 +13,7 @@ export function SummaryTab() {
   const stale = useStore((s) => s.stale);
   const evalError = useStore((s) => s.evalError);
   const theme = useStore((s) => s.theme);
-  if (!ev) return <div className="results">{evalError ? <Notice level="error">{evalError}</Notice> : <span className="muted"><span className="spinner" /> Computing…</span>}</div>;
+  if (!ev) return <div className="results">{evalError ? <Notice level="error">Nothing to show yet: the inputs on the left are not a valid motor ({evalError}). Fix them or load a preset.</Notice> : <span className="muted"><span className="spinner" /> Computing…</span>}</div>;
   const g = ev.design.geometry, w = ev.winding, p = ev.parameters, ws = ev.design.winding;
   const color = SERIES[theme][0];
   const masses = Object.entries(ev.masses_kg).filter(([k]) => k !== "active_total");
@@ -28,7 +28,6 @@ export function SummaryTab() {
   const fill = ev.fill.insulated_fill;
   return (
     <div className="results" style={stale ? { opacity: 0.6 } : undefined}>
-      {evalError && <Notice level="error">The current inputs are not a valid design, so these numbers are from the last valid one. {evalError}</Notice>}
       <div className="identity" data-testid="summary-identity">
         <b>{g.slots} slots, {g.poles} poles</b>, {g.rotor_type === "outer" ? "outer rotor (outrunner)" : "inner rotor"},{" "}
         {w.concentrated ? "tooth-wound" : `distributed winding, coil span ${w.coil_span_slots} slots`}, {w.layers === 2 ? "double layer" : "single layer"},{" "}

@@ -47,7 +47,7 @@ export function ComboTable() {
     </th>
   );
 
-  if (error) return <div className="hint" style={{ color: "var(--critical)" }}>✕ {error}</div>;
+  if (error) return <div className="hint" style={{ color: "var(--critical-text)" }}>✕ {error}</div>;
   if (!rows) return <div className="hint"><span className="spinner" /> Loading combinations…</div>;
   return (
     <div style={{ display: "grid", gap: 6 }} data-testid="combo-table">
@@ -79,7 +79,7 @@ export function ComboTable() {
                 })}>
                 <td>{r.slots}</td><td>{r.poles}</td><td>{fmt(r.q, 3)}</td>
                 <td>{r.kw1.toFixed(3)}</td><td>{r.cogging_periods_per_rev}</td>
-                <td>{r.unbalanced_magnetic_pull ? <span title="Unbalanced magnetic pull"><b style={{ color: "var(--warning)" }}>!</b> yes</span> : "no"}</td>
+                <td>{r.unbalanced_magnetic_pull ? <span title="Unbalanced magnetic pull"><b style={{ color: "var(--warning-text)" }}>!</b> yes</span> : "no"}</td>
               </tr>
             ))}
             {shown.length === 0 && <tr><td colSpan={6} className="muted">No feasible combination in this range.</td></tr>}

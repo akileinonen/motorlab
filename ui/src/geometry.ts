@@ -19,13 +19,13 @@ export function radiiOf(g: Geometry): Radii {
   };
 }
 
-/** Mechanical angle [rad] of the centre of slot s. */
+/** Mechanical angle [rad] of the center of slot s. */
 export const slotAngle = (g: Pick<Geometry, "slots">, s: number) => (2 * Math.PI * s) / g.slots;
-/** Mechanical angle [rad] of the centre of tooth s (between slot s and s+1). */
+/** Mechanical angle [rad] of the center of tooth s (between slot s and s+1). */
 export const toothAngle = (g: Pick<Geometry, "slots">, s: number) => (2 * Math.PI * (s + 0.5)) / g.slots;
 /** Half the angle [rad] subtended by the slot opening at the bore. */
 export const slotOpeningHalfAngle = (g: Geometry) => g.slot_opening / (2 * g.stator_gap_radius);
-/** Magnet k is centred at k * pole pitch (+ rotor angle); even k = north (flux toward the gap). */
+/** Magnet k is centerd at k * pole pitch (+ rotor angle); even k = north (flux toward the gap). */
 export const polePitch = (g: Pick<Geometry, "poles">) => (2 * Math.PI) / g.poles;
 
 /** True when every radius is positive and ordered, i.e. the section can be drawn. */

@@ -2,7 +2,7 @@
 // can be unit-tested against the server fixtures.
 //
 // Conventions (from motorlab.winding.layout):
-//  * slot s is centred at 360*s/Qs degrees, counted counter-clockwise when the
+//  * slot s is centerd at 360*s/Qs degrees, counted counter-clockwise when the
 //    stator is viewed from the lead end (the "page" of the diagram);
 //  * tooth s sits between slot s and slot s+1;
 //  * a coil with sign +1 has its go side in slot_in carrying positive phase

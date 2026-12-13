@@ -17,7 +17,7 @@ and calls the `motorlab` package for every number shown.
 ## What is in it
 
 * **3D view** (`src/viewport`): lamination stack, teeth and slots to scale,
-  magnets with N/S, rotor iron, and every coil in its phase colour with an arrow
+  magnets with N/S, rotor iron, and every coil in its phase color with an arrow
   for the direction of positive phase current. Section cut, explode, rotor
   angle, hover and click selection linked with the winding guide.
 * **Parameters** (`src/panels`): every field of the design file, in mm, with
@@ -30,6 +30,29 @@ and calls the `motorlab` package for every number shown.
   harmonics, torque and cogging, air-gap field and field map, efficiency map
   with the torque-speed envelope, and a single operating point with losses,
   temperatures and demagnetisation margin.
+
+## Using the window
+
+- The three panes resize with the two splitters (drag, or focus one and press the arrow keys). `☰` hides the
+  parameters, `⤢` on the 3D toolbar or beside the tabs maximizes that pane, Esc restores.
+- On a small window the legend and the phase-current panel of the 3D view fold into the `Legend` and
+  `Currents` buttons so they never cover the motor.
+- Number boxes accept a decimal point or comma and step with the arrow keys (Shift for ten steps). Text
+  that is not a usable value is marked and never reaches the model. Ctrl+Z / Ctrl+Shift+Z undo and redo.
+- If the server stops, a banner says so, the last results stay on screen and the page reconnects by itself.
+- While the inputs are not a valid motor, the results and the 3D view say that they still show the last
+  valid design.
+- `About` in the top bar explains units, numbering, winding direction and which results are analytic
+  estimates and which come from the finite-element solver.
+
+## Regression run
+
+`npm run e2e` (set `MOTORLAB_URL` for another address, `MOTORLAB_DEMO=1` for the static preview) drives a
+real browser through: the first-run hint and About, every result tab, run mode, layout checks at
+1280x720 (toolbars, legend and current panel against the 3D stage), maximize and splitters, input
+validation, undo and redo, Save and Open including broken files, eleven awkward designs, reload
+persistence, a server outage and recovery, the five presets, keyboard focus, and it fails on any console
+error or on `NaN` / `undefined` in the results.
 
 ## Conventions
 
@@ -52,7 +75,7 @@ npm run dev                # Vite dev server, proxies /api
 npm test                   # unit tests (geometry, profiles, winding steps, chart scales)
 python -m pytest server/tests   # bridge tests
 npm run build              # writes server/static
-npm run e2e                # browser smoke test against :8765, screenshots in e2e/out
+npm run e2e                # browser regression run against :8765 (about a minute), screenshots in e2e/out
 python scripts/build_preview.py   # static web preview in ui/preview (Pyodide + precomputed fallback)
 ```
 

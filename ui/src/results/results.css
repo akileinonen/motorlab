@@ -1,11 +1,12 @@
-.results { padding: 12px; display: grid; gap: 12px; align-content: start; }
+.results { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
+.results > * { min-width: 0; }
 .results .stat .value { font-variant-numeric: normal; white-space: nowrap; }
 .results .stat .value small { font-size: 12px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
 .results .stat { min-width: 0; }
 .results h3 { font-size: 13px; margin-bottom: 8px; }
 .ctl-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
 .ctl { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); white-space: nowrap; }
-.ctl input[type="number"] { width: 78px; background: var(--surface-1); }
+.ctl input.num { width: 78px; background: var(--surface-1); }
 .ctl .u { color: var(--text-muted); font-size: 12px; }
 .sim-frame { display: grid; gap: 12px; position: relative; transition: opacity 0.15s; min-width: 0; }
 .sim-frame.loading { opacity: 0.55; }

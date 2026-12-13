@@ -55,7 +55,7 @@ describe("lookup", () => {
   });
 });
 
-describe("colour scales", () => {
+describe("color scales", () => {
   it("sequential endpoints are the ramp ends and the low end recedes toward the surface", () => {
     for (const theme of ["dark", "light"] as const) {
       const s = colorScale("sequential", 0.5, 0.9, theme);
@@ -77,7 +77,7 @@ describe("colour scales", () => {
     expect(s.css(1)).toBe("#ec4647");
     expect(colorScale("diverging", -1, 1, "light").css(0)).toBe("#efefef");
   });
-  it("missing values have no colour", () => {
+  it("missing values have no color", () => {
     const s = colorScale("sequential", 0, 1, "dark");
     expect(s.css(null)).toBeNull();
     expect(s.rgb(undefined)).toBeNull();

@@ -1,4 +1,4 @@
-.param-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.param-panel { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .param-status { padding: 10px 12px; display: grid; gap: 6px; border-bottom: 1px solid var(--border); }
 .param-identity { font-weight: 600; }
 .param-panel .derived-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; display: grid; gap: 3px; transition: opacity 0.15s; }
@@ -7,9 +7,9 @@
 .param-panel .derived .k { color: var(--text-secondary); }
 .param-panel .derived .v { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 .param-panel .derived .v .st { margin-right: 4px; font-weight: 700; }
-.param-panel .derived .v.good .st { color: var(--good); }
-.param-panel .derived .v.warning .st { color: var(--warning); }
-.param-panel .derived .v.critical .st { color: var(--critical); }
+.param-panel .derived .v.good .st { color: var(--good-text); }
+.param-panel .derived .v.warning .st { color: var(--warning-text); }
+.param-panel .derived .v.critical .st { color: var(--critical-text); }
 .param-panel .auto { display: inline-flex; align-items: center; gap: 2px; color: var(--text-secondary); font-size: 11.5px; flex: none; cursor: pointer; }
 .param-panel .field .control .segmented { width: 100%; }
 .param-panel .field .control .segmented button { flex: 1; padding: 4px 4px; }
@@ -30,6 +30,7 @@
 .combo-wrap tbody tr.current td { background: var(--surface-3); font-weight: 700; }
 .subdetails > summary { cursor: pointer; color: var(--text-secondary); padding: 2px 0; }
 .subdetails[open] > summary { margin-bottom: 6px; }
-.param-panel .field { grid-template-columns: minmax(0, 1fr) 178px; }
-.param-panel .field .unit { width: 46px; white-space: nowrap; overflow: hidden; }
+.param-panel .field { grid-template-columns: minmax(0, 1fr) 190px; }
+@container (max-width: 310px) { .param-panel .field { grid-template-columns: minmax(0, 1fr); gap: 2px; } .param-panel .field > label { font-size: 12px; } }
+.param-panel .field .unit { width: 40px; white-space: nowrap; overflow: hidden; }
 .combo-wrap table.data td, .combo-wrap table.data th { padding: 3px 5px; white-space: nowrap; }

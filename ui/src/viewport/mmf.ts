@@ -1,6 +1,6 @@
 // Stator (armature) air-gap MMF per tooth from the instantaneous coil currents.
 // Pure maths, no three.js. Conventions are the core's: the stator is viewed
-// from +z with angles counter-clockwise; slot s is centred at 2*pi*s/Q; tooth
+// from +z with angles counter-clockwise; slot s is centerd at 2*pi*s/Q; tooth
 // t sits between slot t and slot t+1; a coil with sign +1 carries positive
 // phase current toward +z in slot_in and toward -z in slot_out.
 import type { Coil, PhaseName } from "../types";
@@ -40,7 +40,7 @@ export function toothMmf(coils: readonly Coil[], Q: number, turns: number, curre
   return F;
 }
 
-/** Complex amplitude of spatial order nu of a per-tooth pattern sampled at the tooth centres:
+/** Complex amplitude of spatial order nu of a per-tooth pattern sampled at the tooth centers:
  *  F(theta) ~ |c| cos(nu*theta + arg c). Returns [re, im]. */
 export function toothHarmonic(F: readonly number[], nu: number): [number, number] {
   const Q = F.length;

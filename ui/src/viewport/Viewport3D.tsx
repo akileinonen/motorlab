@@ -63,6 +63,19 @@ export function Viewport3D() {
   const [tip, setTip] = useState<{ x: number; y: number; text: string; flip: boolean } | null>(null);
   const [ready, setReady] = useState(0);
   const panelRef = useRef<AnimPanelHandle>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [[stageW, stageH], setStage] = useState<[number, number]>([800, 600]);
+  const [legendOpen, setLegendOpen] = useState<boolean | null>(null); // null: decide from the room there is
+  const [panelOpen, setPanelOpen] = useState<boolean | null>(null);
+  const invalid = useStore((s) => s.evalStatus === "error" && !!s.evalError && !s.serverError);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => { if (el.clientWidth > 0) setStage([el.clientWidth, el.clientHeight]); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const compact = stageW < 560;
 
   // create / destroy the renderer
   useEffect(() => {
@@ -179,102 +192,136 @@ export function Viewport3D() {
   };
 
   const pc = PHASE_COLOR[theme];
-  const chip = (on: boolean, label: string, toggle: () => void, sw?: string) => (
-    <button type="button" className={`vp-chip ${on ? "on" : ""}`} aria-pressed={on} onClick={toggle} data-testid={`vp-toggle-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+  const chip = (on: boolean, label: string, toggle: () => void, sw?: string, title?: string, id?: string) => (
+    <button type="button" className={`vp-chip ${on ? "on" : ""}`} aria-pressed={on} onClick={toggle} title={title ?? `Show or hide: ${label.toLowerCase()}`}
+      data-testid={`vp-toggle-${id ?? label.toLowerCase().replace(/\s+/g, "-")}`}>
       {sw && <span className="sw" style={{ background: sw }} />}{label}
     </button>
   );
   const selText = describe(selection, evaluation, g?.slots ?? 0, g?.rotor_type === "outer");
 
+  // overlays fold away by themselves when the stage is too small to show them beside the motor
+  const roomy = stageW >= 620 && stageH >= 420;
+  const legendShown = legendOpen ?? roomy;
+  const panelShown = panelOpen ?? (roomy || (view.spin && stageW >= 520 && stageH >= 380));
+  const maximized = useStore((s) => s.maximized);
+  const setMaximized = useStore((s) => s.setMaximized);
+
   return (
-    <div className="vp">
-      <div className="vp-canvas" ref={hostRef} data-testid="viewport-canvas"
-        onPointerDown={(e) => { down.current = { x: e.clientX, y: e.clientY }; }}
-        onPointerUp={onUp} onPointerMove={onMove} onPointerLeave={onLeave} />
-      {glError && <div className="vp-msg"><Notice level="warning">{glError} The other panels still work.</Notice></div>}
+    <div className={`vp ${compact ? "compact" : ""}`}>
       {!glError && (
-        <>
-          <div className="vp-bar top no-print">
-            <div className="vp-group" role="group" aria-label="Parts">
-              {chip(view.showStator, "Stator", () => setView({ showStator: !view.showStator }))}
-              {chip(view.showRotor, "Rotor iron", () => setView({ showRotor: !view.showRotor }))}
-              {chip(view.showMagnets, "Magnets", () => setView({ showMagnets: !view.showMagnets }))}
-              {chip(view.showCoils, "Coils", () => setView({ showCoils: !view.showCoils }))}
-              {chip(view.showLabels, "Labels", () => setView({ showLabels: !view.showLabels }))}
-            </div>
-            <div className="vp-group" role="group" aria-label="Phases">
-              {PHASES.map((p) => (
-                <span key={p}>{chip(view.phaseVisible[p], `Phase ${p}`, () => setView({ phaseVisible: { ...view.phaseVisible, [p]: !view.phaseVisible[p] } }), pc[p])}</span>
-              ))}
-            </div>
-            <div className="vp-group">
-              <span className="lbl">Colour</span>
-              <Segmented value={view.colorBy} onChange={(v) => setView({ colorBy: v })}
-                options={[{ value: "phase", label: "Phase" }, { value: "direction", label: "Direction" }]} />
-            </div>
-            <div className="vp-group">
-              <span className="lbl">View</span>
-              <Segmented value={view.camera} onChange={(v) => setView({ camera: v, cameraNonce: view.cameraNonce + 1 })}
-                options={[{ value: "iso", label: "3D" }, { value: "front", label: "Axial" }, { value: "side", label: "Side" }]} />
-              <button type="button" className="vp-chip on" title="Fit the motor in the view" onClick={() => setView({ cameraNonce: view.cameraNonce + 1 })}>Fit</button>
-              <button type="button" className="vp-chip on" title="Save the current view as a PNG image" onClick={snapshot}>PNG</button>
-            </div>
+        <div className="vp-bar top no-print" data-testid="vp-toolbar">
+          <div className="vp-group" role="group" aria-label="Parts shown">
+            {chip(view.showStator, "Stator", () => setView({ showStator: !view.showStator }))}
+            {chip(view.showRotor, "Rotor iron", () => setView({ showRotor: !view.showRotor }))}
+            {chip(view.showMagnets, "Magnets", () => setView({ showMagnets: !view.showMagnets }))}
+            {chip(view.showCoils, "Coils", () => setView({ showCoils: !view.showCoils }))}
+            {chip(view.showLabels, "Labels", () => setView({ showLabels: !view.showLabels }), undefined, "Slot, tooth and pole labels")}
           </div>
-          <div className="vp-bar bottom no-print">
-            <div className="vp-group">
-              {chip(view.sectionCut, "Section cut", () => setView({ sectionCut: !view.sectionCut }))}
-              {view.sectionCut && (
-                <Segmented value={cut} onChange={setCut} options={[{ value: "half", label: "Along axis" }, { value: "mid", label: "Mid-stack" }]} />
+          <div className="vp-group" role="group" aria-label="Phases shown">
+            {PHASES.map((p) => (
+              <span key={p}>{chip(view.phaseVisible[p], compact ? p : `Phase ${p}`, () => setView({ phaseVisible: { ...view.phaseVisible, [p]: !view.phaseVisible[p] } }), pc[p], `Show or hide the coils of phase ${p}`, `phase-${p.toLowerCase()}`)}</span>
+            ))}
+          </div>
+          <div className="vp-group" role="group" aria-label="Coil color" title="Color the coils by phase, or by the direction they are wound in">
+            <span className="lbl opt">Color</span>
+            <Segmented value={view.colorBy} onChange={(v) => setView({ colorBy: v })}
+              options={[{ value: "phase", label: "Phase" }, { value: "direction", label: "Direction" }]} />
+          </div>
+          <div className="vp-group" role="group" aria-label="Camera">
+            <span className="lbl opt">View</span>
+            <Segmented value={view.camera} onChange={(v) => setView({ camera: v, cameraNonce: view.cameraNonce + 1 })}
+              options={[{ value: "iso", label: "3D" }, { value: "front", label: "Axial" }, { value: "side", label: "Side" }]} />
+            <button type="button" className="vp-chip on" title="Fit the motor in the view" data-testid="vp-fit" onClick={() => setView({ cameraNonce: view.cameraNonce + 1 })}>Fit</button>
+            <button type="button" className="vp-chip on" title="Save the current view as a PNG image" data-testid="vp-png" onClick={snapshot}>PNG</button>
+          </div>
+          <button type="button" className="btn icon push" data-testid="max-view" aria-pressed={maximized === "view"}
+            title={maximized === "view" ? "Restore the three panes (Esc)" : "Maximize the 3D view"}
+            aria-label={maximized === "view" ? "Restore the three panes" : "Maximize the 3D view"}
+            onClick={() => setMaximized(maximized === "view" ? null : "view")}>{maximized === "view" ? "⤡" : "⤢"}</button>
+        </div>
+      )}
+      <div className="vp-stage" ref={stageRef} data-testid="vp-stage">
+        <div className="vp-canvas" ref={hostRef} data-testid="viewport-canvas" role="img"
+          aria-label={g ? `3D model of the motor: ${g.slots} slots, ${g.poles} poles, ${g.rotor_type} rotor. Drag to orbit, wheel to zoom, right-drag to pan, click a part to select it.` : "3D model of the motor"}
+          onPointerDown={(e) => { down.current = { x: e.clientX, y: e.clientY }; }}
+          onPointerUp={onUp} onPointerMove={onMove} onPointerLeave={onLeave} />
+        {glError && <div className="vp-msg"><Notice level="warning">{glError} The other panels still work.</Notice></div>}
+        {!glError && (
+          <>
+            {invalid && <div className="vp-stale" data-testid="vp-stale" role="status">! Inputs are not a valid motor: {coils ? "coils and currents are from the last valid design" : "coils are hidden until they are"}</div>}
+            <div className="vp-corner tr no-print">
+              {drive && wave.data && (
+                <>
+                  <button type="button" className="vp-fold" data-testid="vp-anim-toggle" aria-expanded={panelShown} aria-controls="vp-anim-panel"
+                    title="Phase currents and torque at the present rotor position" onClick={() => { setPanelOpen(!panelShown); if (!panelShown && !roomy) setLegendOpen(false); }}>
+                    {panelShown ? "Currents ▾" : "Currents ▸"}
+                  </button>
+                  <AnimPanel ref={panelRef} drive={drive} theme={theme} torqueMean={wave.data.torque_mean_Nm} mode={wave.data.mode} folded={!panelShown} />
+                </>
               )}
             </div>
-            <div className="vp-group">
-              <label className="lbl" htmlFor="vp-explode">Explode</label>
-              <input id="vp-explode" type="range" min={0} max={1} step={0.01} value={view.explode} onChange={(e) => setView({ explode: Number(e.target.value) })} />
+            <div className="vp-corner br no-print">
+              {legendShown && (
+                <div className="vp-legend" id="vp-legend" data-testid="vp-legend">
+                  {view.showCoils && view.colorBy === "phase" && PHASES.map((p) => (
+                    <div className="item" key={p}><span className="sw" style={{ background: pc[p] }} />Phase {p}</div>
+                  ))}
+                  {view.showCoils && view.colorBy === "direction" && (
+                    <>
+                      <div className="item"><span className="sw" style={{ background: "#d28e05" }} />Wound one way (+)</div>
+                      <div className="item"><span className="sw" style={{ background: "#9887ef" }} />Wound the other way (−)</div>
+                    </>
+                  )}
+                  {view.showCoils && <div className="item">▲ {drive ? "current now · brighter coil = more current" : "current for + phase current"}</div>}
+                  {(view.showMagnets || (drive && view.showStator)) && (
+                    <>
+                      <div className="item"><span className="sw" style={{ background: MATERIAL.magnetN }} />N: north face{drive && view.showStator ? " (magnets, tooth tips)" : ""}</div>
+                      <div className="item"><span className="sw" style={{ background: MATERIAL.magnetS }} />S: south face{drive && view.showStator ? " (magnets, tooth tips)" : ""}</div>
+                    </>
+                  )}
+                </div>
+              )}
+              <button type="button" className="vp-fold" data-testid="vp-legend-toggle" aria-expanded={legendShown} aria-controls="vp-legend"
+                onClick={() => { setLegendOpen(!legendShown); if (!legendShown && !roomy) setPanelOpen(false); }}>{legendShown ? "Legend ▾" : "Legend ▸"}</button>
             </div>
-            <div className="vp-group">
-              <label className="lbl" htmlFor="vp-rotor">Rotor</label>
-              <input id="vp-rotor" type="range" min={0} max={360} step={0.5} value={view.rotorAngleDeg} onChange={(e) => setView({ rotorAngleDeg: Number(e.target.value) })} />
-              <span className="val">{view.rotorAngleDeg.toFixed(0)}°</span>
+            <div className="vp-note">
+              {!canDraw && <Notice level="warning">This geometry cannot be drawn; showing the last valid one.</Notice>}
+              {canDraw && !coils && view.showCoils && !invalid && <span className="muted">Coils appear once the winding layout is computed.</span>}
+              {canDraw && coils && selText && <span className="vp-group" style={{ padding: "3px 8px" }} data-testid="vp-selection">{selText}</span>}
             </div>
-            <div className="vp-group" role="group" aria-label="Animation">
-              <button type="button" className={`vp-chip run ${view.spin ? "on" : ""}`} aria-pressed={view.spin} data-testid="vp-run"
-                title="Turn the rotor. With Currents on, the coils and tooth tips follow the phase currents." onClick={() => setView({ spin: !view.spin })}>
-                {view.spin ? "❚❚ Pause" : "▶ Run"}
-              </button>
-              {chip(view.energize, "Currents", () => setView({ energize: !view.energize }))}
-              <select aria-label="Animation speed" data-testid="vp-speed" value={String(view.animSpeed)} onChange={(e) => setView({ animSpeed: Number(e.target.value) })}>
-                {[0.25, 0.5, 1, 2].map((v) => <option key={v} value={String(v)}>{v}×</option>)}
-              </select>
-            </div>
-          </div>
-          <div className="vp-legend" aria-hidden>
-            {view.showCoils && view.colorBy === "phase" && PHASES.map((p) => (
-              <div className="item" key={p}><span className="sw" style={{ background: pc[p] }} />Phase {p}</div>
-            ))}
-            {view.showCoils && view.colorBy === "direction" && (
-              <>
-                <div className="item"><span className="sw" style={{ background: "#d28e05" }} />Coil sign +</div>
-                <div className="item"><span className="sw" style={{ background: "#9887ef" }} />Coil sign −</div>
-              </>
+            {tip && <div className="vp-tip" style={{ left: tip.x, top: tip.y, transform: tip.flip ? "translate(calc(-100% - 12px), 14px)" : undefined }} role="tooltip">{tip.text}</div>}
+          </>
+        )}
+      </div>
+      {!glError && (
+        <div className="vp-bar bottom no-print" data-testid="vp-bottombar">
+          <div className="vp-group">
+            {chip(view.sectionCut, "Section cut", () => setView({ sectionCut: !view.sectionCut }), undefined, "Cut the model open to see inside")}
+            {view.sectionCut && (
+              <Segmented value={cut} onChange={setCut} options={[{ value: "half", label: "Along axis" }, { value: "mid", label: "Mid-stack" }]} />
             )}
-            {view.showCoils && <div className="item">▲ {drive ? "current now · brighter coil = more current" : "current for + phase current"}</div>}
-            {(view.showMagnets || (drive && view.showStator)) && (
-              <>
-                <div className="item"><span className="sw" style={{ background: MATERIAL.magnetN }} />North face{drive && view.showStator ? " (magnets, tooth tips)" : ""}</div>
-                <div className="item"><span className="sw" style={{ background: MATERIAL.magnetS }} />South face{drive && view.showStator ? " (magnets, tooth tips)" : ""}</div>
-              </>
-            )}
           </div>
-          <div className="vp-note">
-            {!canDraw && <Notice level="warning">This geometry cannot be drawn; showing the last valid one.</Notice>}
-            {canDraw && !coils && view.showCoils && <span className="muted">Coils appear once the winding layout is valid.</span>}
-            {canDraw && coils && selText && <span className="vp-group" style={{ padding: "3px 8px" }} data-testid="vp-selection">{selText}</span>}
+          <div className="vp-group" title="Pull the rotor and the stator apart along the shaft">
+            <label className="lbl" htmlFor="vp-explode">Explode</label>
+            <input id="vp-explode" type="range" min={0} max={1} step={0.01} value={view.explode} onChange={(e) => setView({ explode: Number(e.target.value) })} />
           </div>
-          {drive && wave.data && (
-            <AnimPanel ref={panelRef} drive={drive} theme={theme} torqueMean={wave.data.torque_mean_Nm} mode={wave.data.mode} />
-          )}
-          {tip && <div className="vp-tip" style={{ left: tip.x, top: tip.y, transform: tip.flip ? "translate(calc(-100% - 12px), 14px)" : undefined }} role="tooltip">{tip.text}</div>}
-        </>
+          <div className="vp-group" title="Turn the rotor by hand (mechanical angle)">
+            <label className="lbl" htmlFor="vp-rotor">Rotor</label>
+            <input id="vp-rotor" type="range" min={0} max={360} step={0.5} value={view.rotorAngleDeg} onChange={(e) => setView({ rotorAngleDeg: Number(e.target.value) })} />
+            <span className="val">{view.rotorAngleDeg.toFixed(0)}°</span>
+          </div>
+          <div className="vp-group" role="group" aria-label="Animation">
+            <button type="button" className={`vp-chip run ${view.spin ? "on" : ""}`} aria-pressed={view.spin} data-testid="vp-run"
+              title="Turn the rotor. With Currents on, the coils and tooth tips follow the phase currents." onClick={() => setView({ spin: !view.spin })}>
+              {view.spin ? "❚❚ Pause" : "▶ Run"}
+            </button>
+            {chip(view.energize, "Currents", () => setView({ energize: !view.energize }), undefined, "Drive the coils with the phase currents and show the stator field on the tooth tips")}
+            <select aria-label="Animation speed" title="Animation speed" data-testid="vp-speed" value={String(view.animSpeed)} onChange={(e) => setView({ animSpeed: Number(e.target.value) })}>
+              {[0.25, 0.5, 1, 2].map((v) => <option key={v} value={String(v)}>{v}×</option>)}
+            </select>
+          </div>
+        </div>
       )}
     </div>
   );

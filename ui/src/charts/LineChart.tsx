@@ -145,7 +145,7 @@ export function LineChart(p: LineChartProps) {
             ))}
             {p.cursorX !== undefined && p.cursorX >= sc.xd[0] && p.cursorX <= sc.xd[1] && (() => {
               const cxp = X(p.cursorX);
-              // linear interpolation between the neighbouring samples
+              // linear interpolation between the neighboring samples
               let i1 = p.x.findIndex((v) => v >= (p.cursorX as number));
               if (i1 < 0) i1 = p.x.length - 1;
               const i0 = Math.max(0, i1 - 1);

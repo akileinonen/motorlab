@@ -2,7 +2,7 @@ import { useId } from "react";
 import type { ColorScale } from "./scales";
 import { formatTick, ticksIn } from "./scales";
 
-/** Vertical colour bar with ticks; drawn inside an SVG at (x, y). */
+/** Vertical color bar with ticks; drawn inside an SVG at (x, y). */
 export function ColorBar(p: { scale: ColorScale; x: number; y: number; height: number; label: string; clampLow?: boolean; format?: (v: number) => string }) {
   const id = useId().replace(/:/g, "");
   const [lo, hi] = p.scale.domain;

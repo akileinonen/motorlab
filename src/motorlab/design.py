@@ -120,6 +120,15 @@ def _evaluate_spm(d: dict, detail: bool = False) -> dict:
     out["emf_thd_phase"] = emf["thd_phase"]
     out["emf_thd_line"] = emf["thd_line"]
     out["cogging_torque_peak_Nm"] = machine.cogging_peak(amb)      # ideal iron (subdomain model)
+    # the cogging / ripple model assumes ideal iron: flag designs where saturated tooth
+    # tips or teeth change the slot-edge field (measured: 2.9x low on a 12s14p at ratio 2.8)
+    tip_ratio = machine.tip_saturation(amb)["tip_flux_ratio"]
+    out["tooth_tip_flux_ratio"] = tip_ratio
+    out["cogging_ripple_reliable"] = bool(tip_ratio <= 1.0 and fl["B_tooth"] <= 1.7)
+    if not out["cogging_ripple_reliable"]:
+        warn.append(f"cogging torque and torque ripple are ideal-iron values; tooth tips or teeth saturate "
+                    f"(tip flux ratio {tip_ratio:.1f}, B_tooth {fl['B_tooth']:.2f} T), the real values can be "
+                    "2-4x different: confirm with 'motorlab fem'")
 
     # --- masses --------------------------------------------------------------
     ms = machine.masses()

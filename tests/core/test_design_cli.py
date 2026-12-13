@@ -18,7 +18,9 @@ def test_evaluate_examples(kind):
     for k, v in r.items():
         if isinstance(v, float):
             assert math.isfinite(v), k
-    assert r["feasible"] and r["warnings"] == []
+    # both examples have tooth tips at or beyond saturation: the cogging caveat is expected
+    assert r["feasible"] and [w for w in r["warnings"] if not w.startswith("cogging torque")] == []
+    assert r["cogging_ripple_reliable"] is False and r["tooth_tip_flux_ratio"] > 1
     assert 0.5 < r["op_efficiency"] < 1
     assert r["continuous_torque_Nm"] > 0
     assert r["continuous_T_winding_C"] <= d["thermal"]["T_winding_max"] + 1

@@ -14,7 +14,9 @@ A coil with its go side at theta_1 and return side at theta_2 links
 slot pitch, so coil sides act at slot centres).  With
 ``B_r = Re sum_k B_k exp(j k (theta - alpha))`` this gives, per phase,
 
-    psi_ph(alpha) = (N_c / a) L R  Re sum_k  (j B_k / k) conj(S[ph, k]) exp(-j k alpha)
+    psi_ph(alpha) = -(N_c / a) L R  Re sum_k  (j B_k / k) conj(S[ph, k]) exp(-j k alpha)
+
+(minus sign: right-handed linkage, psi = L (A_go - A_return))
 
 and the speed-normalised back-EMF  e/omega_m = d psi / d alpha.
 
@@ -213,7 +215,9 @@ class SPMMachine:
         """Complex coefficients Psi[ph, i]: psi_ph(alpha) = Re sum_i Psi exp(-j k_i alpha)."""
         k, RB = self._RB(T_magnet)
         S = self.winding.harmonic_sum(k)                     # (3, n)
-        Psi = self.turns_eff * self.geom.stack_length * (1j * RB / k) * np.conj(S)
+        # right-handed coil convention (psi = L (A_go - A_return)): flux through a
+        # coil is counted positive when directed radially inward, hence the minus
+        Psi = -self.turns_eff * self.geom.stack_length * (1j * RB / k) * np.conj(S)
         return k, Psi
 
     def flux_linkage(self, alpha, T_magnet: float = 20.0) -> np.ndarray:
@@ -394,7 +398,7 @@ class SPMMachine:
         ip = self.p - 1
         L_gap_fund = 1.5 * k * float(np.abs(S[0, ip]) ** 2 * w[ip])
         # slot leakage: classic permeance of a rectangular slot + tooth-tip region
-        lam = g.slot_depth / (3.0 * g.slot_width_mean) + g.tooth_tip_height / g.slot_opening
+        lam = self.slot_permeance()
         ks = MU0 * L * lam * Nt ** 2
         L_slot_self = ks * float(np.sum(C[0] * C[0]))
         L_slot_mut = ks * float(np.sum(C[0] * C[1]))
@@ -415,6 +419,24 @@ class SPMMachine:
             "L_slot_sync": L_slot_self - L_slot_mut,
             "L_end": L_end,
         }
+
+    def slot_permeance(self) -> float:
+        """Specific slot-leakage permeance lambda (L_slot = mu0 L lambda n^2).
+
+        Trapezoidal slot uniformly filled with current: the cross-slot field at
+        height y (from the slot bottom) is mu0 I(y)/w(y) with I(y) the current
+        below y, so  lambda = int_0^d (A(y)/A)^2 / w(y) dy, which reduces to
+        the textbook d/(3 w) for a rectangular slot.  The tooth-tip region
+        adds h_tip / b_o.
+        """
+        g = self.geom
+        y = np.linspace(0.0, g.slot_depth, 401)
+        w = g.slot_width_bottom + (g.slot_width_top - g.slot_width_bottom) * y / g.slot_depth
+        dy = y[1] - y[0]
+        A = np.concatenate([[0.0], np.cumsum(0.5 * (w[1:] + w[:-1]) * dy)])
+        f = (A / A[-1]) ** 2 / w
+        lam_body = float(np.sum(0.5 * (f[1:] + f[:-1])) * dy)
+        return lam_body + g.tooth_tip_height / g.slot_opening
 
     def inductance_star(self) -> float:
         """Synchronous inductance Ld = Lq of the equivalent star machine [H]."""
@@ -531,38 +553,68 @@ class SPMMachine:
     # ------------------------------------------------------------------
     # cogging (analytical estimate)
     # ------------------------------------------------------------------
-    def cogging_torque(self, alpha, T_magnet: float = 20.0, n_theta: int = 0) -> np.ndarray:
-        """Cogging torque estimate [N m] from the air-gap energy method.
+    def cogging_torque(self, alpha, T_magnet: float = 20.0, n_theta: int = 0,
+                       n_layers: int = 6) -> np.ndarray:
+        """Cogging torque estimate [N m] from the co-energy of the magnet field.
 
-            W(alpha) = L (R_s^2 - R_r^2) / (4 mu0) * int B^2(theta - alpha) lambda^2(theta) dtheta
-            T_cog = -dW/dalpha
+        With the magnets acting as a fixed MMF, the co-energy of the gap +
+        magnet region is modelled as
 
-        B is the slotless radial field at the mean radius of the magnet+gap
-        region and lambda the relative permeance of the slotted bore.  The
-        period (lcm(Qs, 2p) per revolution) is exact; the amplitude is an
-        estimate (typically within a factor of ~2) - use the FEM solver when
-        the absolute value matters.
+            W'(alpha) = L / (2 mu0) * int int B_sl^2(r, theta - alpha) lambda(r, theta) r dr dtheta
+            T_cog = + dW'/dalpha
+
+        where B_sl is the exact slotless radial field and lambda the
+        conformal-map relative permeance of the slotted bore (first power:
+        B_sl^2 lambda = mu0^2 F^2 / (g0 g(theta)) for a fixed MMF F).  The
+        radial integral runs over ``n_layers`` shells between the rotor iron
+        and the bore.  The period, lcm(Qs, 2p) per revolution, is exact; the
+        amplitude is an engineering estimate - see docs/VALIDATION.md for
+        measured accuracy against the FEM solver, and use
+        :meth:`motorlab.fem.polar.PolarFEM.cogging` when the value matters.
         """
+        key = (round(T_magnet, 3), n_theta, n_layers)
+        cache = getattr(self, "_cog_cache", {})
+        if key not in cache:
+            cache[key] = self._cogging_coefficients(T_magnet, n_theta, n_layers)
+            self._cog_cache = cache
+        m, coef = cache[key]
+        a = np.atleast_1d(alpha)
+        # W' = Re sum coef_m exp(j m alpha)  ->  T = Re sum j m coef_m exp(j m alpha)
+        return ((1j * m * coef)[None, :] * np.exp(1j * np.outer(a, m))).real.sum(axis=1)
+
+    def _cogging_coefficients(self, T_magnet, n_theta, n_layers):
         g = self.geom
         NL = self.winding.cogging_periods_per_rev
-        n_theta = n_theta or int(max(4096, 16 * NL))
+        n_theta = n_theta or int(max(4096, 32 * NL))
         n_theta = 1 << int(np.ceil(np.log2(n_theta)))
         theta = 2 * pi * np.arange(n_theta) / n_theta
         f = slotless_field(g.R_s, g.R_m, g.R_r, g.p, self.magnet.Br(T_magnet), self.magnet.mu_r,
                            g.magnet_arc_ratio, g.magnetization, self.n_harm)
-        r_eval = 0.5 * (g.R_s + g.R_m)
-        B2 = f.waveform(r_eval, theta) ** 2
-        lam2 = relative_permeance(theta, g.slots, g.R_s, g.slot_opening, self.g_eff) ** 2
-        Bh = np.fft.rfft(B2) / n_theta
-        Lh = np.fft.rfft(lam2) / n_theta
-        # int B2(theta-alpha) lam2(theta) dtheta = 2 pi sum_m Re(conj(Bh_m) Lh_m e^{j m alpha}) * (2 for m>0)
-        m = np.arange(NL, min(len(Bh), 12 * NL + 1), NL)
-        coef = 2 * 2 * pi * np.conj(Bh[m]) * Lh[m]
-        K = g.stack_length * abs(g.R_s ** 2 - g.R_r ** 2) / (4 * MU0)
-        skew = _sinc(m * np.deg2rad(g.skew_deg) / 2.0)
-        a = np.atleast_1d(alpha)
-        dW = (K * (coef * skew * 1j * m)[None, :] * np.exp(1j * np.outer(a, m))).real.sum(axis=1)
-        return -dW
+        sat = self.saturation_factor(T_magnet) if self.saturation else 1.0
+        m = np.arange(NL, min(n_theta // 2, 8 * NL + 1), NL)
+        coef = np.zeros(len(m), complex)
+        # midpoint rule over radial shells between rotor iron and bore
+        edges = np.linspace(min(g.R_r, g.R_s), max(g.R_r, g.R_s), n_layers + 1)
+        for r0, r1 in zip(edges[:-1], edges[1:]):
+            r = 0.5 * (r0 + r1)
+            in_gap = (r - g.R_m) * g.sgn > 0
+            if in_gap:
+                B = f.waveform(r, theta)
+            else:
+                B = np.cos(np.outer(theta, f.k)) @ f.Br_magnet(r)
+            # distance from the smooth surface in the equivalent gap g' = g + h_m/mu_r
+            if in_gap:
+                y = g.magnet_thickness / self.magnet.mu_r + abs(r - g.R_m)
+            else:
+                y = abs(r - g.R_r) / self.magnet.mu_r
+            lam = relative_permeance(theta, g.slots, g.R_s, g.slot_opening, self.g_eff, y)
+            Bh = np.fft.rfft((sat * B) ** 2) / n_theta
+            Lh = np.fft.rfft(lam) / n_theta
+            # int B2(theta-alpha) lam(theta) dtheta = 2 pi [.. + 2 Re sum_m conj(Bh_m) Lh_m e^{j m alpha}]
+            coef += 4 * pi * np.conj(Bh[m]) * Lh[m] * r * (r1 - r0)
+        coef *= g.stack_length / (2 * MU0)
+        coef *= _sinc(m * np.deg2rad(g.skew_deg) / 2.0)
+        return m, coef
 
     def cogging_peak(self, T_magnet: float = 20.0) -> float:
         NL = self.winding.cogging_periods_per_rev

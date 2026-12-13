@@ -1,0 +1,29 @@
+.ds-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 8px 14px; }
+.ds-field { display: grid; gap: 2px; min-width: 0; }
+.ds-label { color: var(--text-secondary); font-size: 12px; }
+.ds-input { display: flex; align-items: center; gap: 6px; }
+.ds-input input, .ds-input select { flex: 1; width: 100%; }
+.ds-input .u { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.ds-err { color: var(--critical-text); font-size: 12px; }
+.ds-goals { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ds-goals legend { color: var(--text-secondary); font-size: 12px; padding: 0 4px; }
+.ds-goal { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.ds-bar { display: inline-block; width: 160px; height: 8px; background: var(--surface-3); border-radius: 4px; overflow: hidden; }
+.ds-bar > span { display: block; height: 100%; background: var(--accent); transition: width 0.4s; }
+.ds-details summary { cursor: pointer; color: var(--text-secondary); margin-bottom: 6px; }
+.ds-table th.num, .ds-table td.num { text-align: right; }
+.ds-table td.nowrap { white-space: nowrap; }
+.ds-table tbody tr { cursor: default; }
+[data-testid="designer-table"] tbody tr { cursor: pointer; }
+.ds-op { color: var(--text-muted); text-align: center; width: 1%; }
+.ds-pick { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); font-weight: 700; cursor: pointer; }
+.ds-pick[aria-pressed="true"] { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
+.ds-knee { margin-left: 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; background: var(--surface-2); }
+.ds-copy { display: flex; gap: 8px; align-items: flex-start; }
+.ds-copy pre { flex: 1; margin: 0; padding: 6px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; user-select: all; }
+.ds-chart { position: relative; }
+.ds-chart svg { display: block; overflow: visible; }
+.ds-chart .axis text, .ds-chart text.axis-title { fill: var(--text-secondary); font-size: 11px; }
+.ds-chart .grid line { stroke: var(--grid); }
+.ds-chart text.pt-label { fill: var(--text-primary); font-size: 11px; font-weight: 600; pointer-events: none; }
+.ds-tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 8px; font-size: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); white-space: nowrap; z-index: 5; }

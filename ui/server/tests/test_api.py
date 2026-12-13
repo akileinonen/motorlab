@@ -3,6 +3,7 @@ import copy
 import json
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -282,3 +283,63 @@ def test_build_download_over_http(tmp_path, monkeypatch):
             opener.open(base + f"api/build/{f['token']}/..%2F..%2Fsecret")
     finally:
         srv.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# "Design for me": optimizer routes
+# ---------------------------------------------------------------------------
+OPT_REQ = {"torque_Nm": 0.6, "speed_rpm": 600, "v_dc": 24, "max_outer_diameter_mm": 63,
+           "max_stack_length_mm": 25, "objectives": ["efficiency", "mass"]}
+
+
+def test_opt_schema_is_strict_json_and_names_the_goals():
+    d = strict(api.call_route("opt_schema", {}))["data"]
+    props = d["schema"]["properties"]
+    assert set(d["schema"]["required"]) <= set(props)
+    assert {"efficiency", "mass"} <= set(d["objective_names"])
+    assert "motorlab.opt.mcp_server" in d["mcp_command"]
+    # the example is itself a valid requirement
+    assert api.call_route("opt_spec", {"requirements": d["example"]})["ok"]
+
+
+def test_opt_bad_requirements_are_reported_not_raised():
+    r = api.call_route("opt_spec", {"requirements": {"torque_Nm": 1}})
+    assert not r["ok"] and r["error"]["type"] == "design" and "speed_rpm" in r["error"]["message"]
+    r = api.call_route("opt_start", {"requirements": OPT_REQ, "budget": 5})
+    assert not r["ok"] and "between" in r["error"]["message"]
+    r = api.call_route("opt_status", {"study": "no-such-study"})
+    assert not r["ok"] and r["error"]["type"] == "design"
+
+
+def test_opt_run_to_candidates_the_viewer_can_open(tmp_path, monkeypatch):
+    """Requirements -> background run -> candidates; every proposed design must
+    evaluate through the same route the viewer uses."""
+    monkeypatch.setenv("MOTORLAB_STUDIES", str(tmp_path))
+    start = strict(api.call_route("opt_start", {"requirements": OPT_REQ, "budget": 60}))
+    assert start["ok"], start
+    study = start["data"]["study"]
+    assert start["data"]["state"] == "running" and start["data"]["assumptions"]
+    deadline = time.time() + 240
+    while True:
+        st = strict(api.call_route("opt_status", {"study": study}))["data"]
+        if st["state"] != "running":
+            break
+        assert time.time() < deadline, st
+        time.sleep(1.0)
+    assert st["state"] == "done", st
+    assert st["progress"]["n_evals"] == 60
+    res = strict(api.call_route("opt_results", {"study": study, "top": 6}))["data"]
+    assert res["candidates"] and [o["key"] for o in res["objectives"]] == ["op_efficiency", "mass_active_total_kg"]
+    for c in res["candidates"]:
+        ev = api.call_route("evaluate", {"design": {k: v for k, v in c["design"].items() if k != "operating"}})
+        assert ev["ok"], ev
+        assert set(c["objectives"]) == {"op_efficiency", "mass_active_total_kg"}
+    listed = api.call_route("opt_studies", {})["data"]["studies"]
+    assert [s["name"] for s in listed] == [study] and len(listed[0]["runs"]) == 1
+    # a second run continues the same study
+    more = api.call_route("opt_continue", {"study": study, "budget": 20})
+    assert more["ok"] and more["data"]["state"] == "running"
+    while api.call_route("opt_status", {"study": study})["data"]["state"] == "running":
+        assert time.time() < deadline
+        time.sleep(1.0)
+    assert len(api.call_route("opt_studies", {})["data"]["studies"][0]["runs"]) == 2

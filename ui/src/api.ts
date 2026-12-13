@@ -1,5 +1,5 @@
 import type {
-  BuildFiles, BuildPlanResult, Catalog, ComboRow, FemField, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
+  BuildFiles, BuildPlanResult, OptResults, OptSchema, OptSpecInfo, OptStart, OptStatus, OptStudies, Catalog, ComboRow, FemField, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
 } from "./types";
 import { isPreview, previewCall } from "./preview";
 
@@ -54,6 +54,14 @@ export const api = {
     call<BuildPlanResult>("build_plan", { design, ...o }, s),
   buildFiles: (design: Design, o: { naming?: "ABC" | "UVW" | "RST" } = {}, s?: AbortSignal) =>
     call<BuildFiles>("build_files", { design, ...o }, s),
+  optSchema: (s?: AbortSignal) => call<OptSchema>("opt_schema", undefined, s),
+  optSpec: (requirements: Record<string, unknown>, s?: AbortSignal) => call<OptSpecInfo>("opt_spec", { requirements }, s),
+  optStart: (requirements: Record<string, unknown>, o: { budget: number }, s?: AbortSignal) =>
+    call<OptStart>("opt_start", { requirements, ...o }, s),
+  optContinue: (study: string, o: { budget: number }, s?: AbortSignal) => call<{ run: string; state: string }>("opt_continue", { study, ...o }, s),
+  optStatus: (study: string, s?: AbortSignal) => call<OptStatus>("opt_status", { study }, s),
+  optResults: (study: string, o: { top?: number } = {}, s?: AbortSignal) => call<OptResults>("opt_results", { study, ...o }, s),
+  optStudies: (s?: AbortSignal) => call<OptStudies>("opt_studies", undefined, s),
   combos: (o: { max_slots?: number; max_poles?: number; layers?: number; concentrated_only?: boolean } = {}, s?: AbortSignal) =>
     call<{ rows: ComboRow[] }>("combos", o, s),
 };

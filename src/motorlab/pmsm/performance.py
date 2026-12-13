@@ -211,10 +211,9 @@ class LossModel:
         Returns (h, B_h): temporal harmonic numbers of the slot-passing
         frequency Qs * n and the rms-over-the-magnet amplitude of each.
         """
-        key = round(T_m, 1)
-        cache = self.__dict__.setdefault("_ripple_cache", {})
-        if key not in cache:
-            m, g = self.m, self.m.geom
+        m, g = self.m, self.m.geom
+        ref = self.__dict__.get("_ripple_ref")          # geometry only: solved once at 20 C
+        if ref is None:
             sd = m.subdomain(20.0)
             n_t, n_x = 24, 25
             half = 0.5 * g.magnet_arc_ratio * g.pole_pitch_angle
@@ -224,11 +223,11 @@ class LossModel:
             H = np.fft.rfft(B, axis=0) / n_t
             h = np.arange(1, 7)
             amp = 2 * np.abs(H[h])                                    # (6, n_x)
-            scale = m.magnet.Br(T_m) / m.magnet.Br(20.0)
-            if m.saturation:
-                scale *= m.saturation_factor(T_m)
-            cache[key] = (h.astype(float), scale * np.sqrt(np.mean(amp ** 2, axis=1)))
-        return cache[key]
+            ref = self._ripple_ref = (h.astype(float), np.sqrt(np.mean(amp ** 2, axis=1)))
+        scale = m.magnet.Br(T_m) / m.magnet.Br(20.0)
+        if m.saturation:
+            scale *= m.saturation_factor(T_m)
+        return ref[0], scale * ref[1]
 
     def _rotor_sources(self, speed_rpm: float, i_peak_line: float, T_m: float):
         """All asynchronous field waves: (space order nu, omega in rotor frame, bore-side B).

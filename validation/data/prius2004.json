@@ -1,0 +1,19 @@
+{
+  "_status": "PENDING: motorlab has no interior-PM model yet. Only the winding is tested today (test_winding.py::test_prius_2004_stator_winding).",
+  "_sources": [
+    "ORNL/TM-2004/185, Report on Toyota/Prius Motor Torque Capability, Torque Property, No-Load Back EMF, and Mechanical Losses (OSTI 885669)",
+    "ORNL/TM-2004/247, Evaluation of 2004 Toyota Prius Hybrid Electric Drive System Interim Report",
+    "ORNL/TM-2005/33, Report on Toyota/Prius Motor Design and Manufacturing Assessment"
+  ],
+  "_note": "Fields set to null must be transcribed from the ORNL report tables when the IPM benchmark is built; they are deliberately not filled in from memory.",
+  "machine_type": "interior PM, single V magnets",
+  "slots": 48,
+  "poles": 8,
+  "winding": {"layers": 1, "type": "distributed", "turns_per_coil": 9, "slots_per_pole_per_phase": 2},
+  "rated": {"peak_torque_Nm": 400, "peak_power_kW": 50, "base_speed_rpm": 1200, "max_speed_rpm": 6000,
+            "current_at_peak_torque_Arms": 230},
+  "lamination": "M19 29 Ga",
+  "dimensions_mm": {"stator_outer_diameter": null, "stator_inner_diameter": null, "rotor_outer_diameter": null,
+                    "stack_length": null, "air_gap": null},
+  "measured": {"back_emf_vs_speed": null, "locked_rotor_torque_vs_current": null}
+}

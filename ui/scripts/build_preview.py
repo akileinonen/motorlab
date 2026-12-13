@@ -49,6 +49,9 @@ def main():
         }
     python = {"server/api.py": (UI / "server" / "api.py").read_text()}
     for f in sorted((ROOT / "src" / "motorlab").rglob("*.py")):
+        rel = f.relative_to(ROOT / "src" / "motorlab").as_posix()
+        if rel in ("cli.py", "plots.py") or rel.split("/")[0] in ("fem", "opt", "buildkit"):
+            continue                      # not needed by the UI bridge
         python["src/" + f.relative_to(ROOT / "src").as_posix()] = f.read_text()
     data = {"pyodide_url": PYODIDE_URL, "catalog": api.catalog(), "combos": api.combos(72, 80),
             "presets": presets, "python": python}

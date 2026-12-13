@@ -15,7 +15,7 @@ adaptive step size and a continuous extension used to locate events:
     Used when the problem is stiff: averaged-inverter runs over mechanical
     time scales, small L/R, DC-link RC networks.
 
-Both are verified in ``tests/drive/test_integrate.py``: observed order of
+Both are verified in ``tests/drive/test_drive_integrate.py``: observed order of
 convergence against closed-form solutions, stiff test problems
 (Prothero-Robinson), event-time accuracy and agreement with SciPy.
 

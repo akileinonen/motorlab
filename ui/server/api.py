@@ -20,8 +20,19 @@ Design document (SI units, exactly the core's dataclass fields)::
 from __future__ import annotations
 
 from dataclasses import asdict
+from pathlib import Path
+import base64
+import copy
+import hashlib
 import inspect
+import io
+import json
+import shutil
+import tempfile
+import threading
+import time
 import traceback
+import zipfile
 from math import pi, sqrt
 import math
 
@@ -454,6 +465,195 @@ def combos(max_slots: int = 36, max_poles: int = 42, layers: int = 2,
     return jsonable({"rows": rows})
 
 
+# ---------------------------------------------------------------------------
+# finite-element field (motorlab.fem), resampled on a square grid for the browser
+# ---------------------------------------------------------------------------
+_FEM_CACHE: dict = {}
+_FEM_LOCK = threading.Lock()
+B_SCALE_T = 2.4          # colour-scale ceiling for |B|, fixed so animation frames compare
+
+
+def _fem_for(design: dict):
+    """(machine, drive, MotorFEM) for a design, cached (meshing is done once)."""
+    from motorlab.fem import MotorFEM
+    key = json.dumps(design, sort_keys=True)
+    hit = _FEM_CACHE.get(key)
+    if hit is None:
+        machine, drive, _ = build(design)
+        hit = (machine, drive, MotorFEM(machine))
+        if len(_FEM_CACHE) >= 3:
+            _FEM_CACHE.pop(next(iter(_FEM_CACHE)))
+        _FEM_CACHE[key] = hit
+    return hit
+
+
+def _b64(a: np.ndarray) -> str:
+    return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode("ascii")
+
+
+def fem_field(design: dict, rotor_angle_deg: float = 0.0, mode: str = "load",
+              i_peak: float | None = None, gamma_deg: float = 0.0, n: int = 320) -> dict:
+    """One nonlinear FEM solution, resampled to an n x n image of the cross-section.
+
+    mode: "open" (magnets only), "load" (magnets + phase currents for this rotor
+    angle, as the drive would apply them) or "armature" (currents only, magnets
+    switched off, to see the stator's own field).
+
+    The grid covers [-extent, +extent] in x and y (stator frame, x to the right,
+    row 0 at the TOP, i.e. y = +extent).  ``bmag`` is |B| as uint8 (0..255 maps
+    to 0..b_scale_T), ``a`` the vector potential A_z as little-endian uint16
+    (0..65535 maps to a_min..a_max, Wb/m; its contour lines are the flux lines)
+    and ``region`` the material per pixel as uint8 (see region_names; 255 =
+    outside the machine).  All three are base64 of row-major arrays.
+    """
+    from scipy.interpolate import LinearNDInterpolator
+    from scipy.spatial import cKDTree
+    if mode not in ("open", "load", "armature"):
+        raise DesignError("mode must be 'open', 'load' or 'armature'")
+    n = int(min(max(n, 96), 640))
+    with _FEM_LOCK:
+        machine, drive, fem = _fem_for(design)
+        alpha = math.radians(rotor_angle_deg)
+        delta = machine.wspec.connection == "delta"
+        i_line = drive.i_max if i_peak is None else float(i_peak)
+        if mode == "open":
+            cur = np.zeros(3)
+        else:
+            i_ph = i_line / (sqrt(3) if delta else 1.0)
+            cur = machine.phase_currents(np.array([alpha]), i_ph, drive.control, gamma_deg)[:, 0]
+        t0 = time.perf_counter()
+        sol = fem.solve(alpha, currents=tuple(float(c) for c in cur), magnets=(mode != "armature"))
+        t_solve = time.perf_counter() - t0
+        fm = fem.field_map(sol, full_circle=True)
+        iron = fem.iron_flux_densities(sol)
+    nodes = np.asarray(fm["nodes"], dtype=float)
+    tri = np.asarray(fm["triangles"], dtype=int)
+    A = np.asarray(fm["A"], dtype=float)
+    Bmag = np.asarray(fm["Bmag"], dtype=float)
+    region = np.asarray(fm["region"], dtype=np.uint8)
+    r_out = float(np.hypot(nodes[:, 0], nodes[:, 1]).max())
+    extent = 1.03 * r_out
+    xs = np.linspace(-extent, extent, n)
+    X, Y = np.meshgrid(xs, xs[::-1])                      # row 0 = top (y = +extent)
+    pts = np.column_stack([X.ravel(), Y.ravel()])
+    inside = np.hypot(pts[:, 0], pts[:, 1]) <= r_out
+    cent = nodes[tri].mean(axis=1)
+    _, idx = cKDTree(cent).query(pts[inside])
+    bm = np.zeros(n * n)
+    reg = np.full(n * n, 255, dtype=np.uint8)
+    bm[inside] = Bmag[idx]
+    reg[inside] = region[idx]
+    uniq, first = np.unique(np.round(nodes, 9), axis=0, return_index=True)
+    a_img = np.zeros(n * n)
+    a_in = LinearNDInterpolator(uniq, A[first], fill_value=0.0)(pts[inside])
+    a_img[inside] = a_in
+    a_min, a_max = float(A.min()), float(A.max())
+    span = (a_max - a_min) or 1.0
+    return jsonable({
+        "model": "2-D nonlinear finite elements (motorlab.fem.MotorFEM), sliding air-gap band",
+        "mode": mode, "rotor_angle_deg": rotor_angle_deg, "gamma_deg": gamma_deg,
+        "i_peak_A": 0.0 if mode == "open" else i_line,
+        "currents_A": cur, "torque_Nm": sol.torque, "flux_linkage_Wb": sol.flux_linkage,
+        "converged": bool(sol.converged), "solve_time_s": t_solve,
+        "n": n, "extent_m": extent, "outer_radius_m": r_out,
+        "b_scale_T": B_SCALE_T, "b_max_T": float(Bmag.max()),
+        "a_min": a_min, "a_max": a_max,
+        "bmag": _b64(np.clip(bm / B_SCALE_T * 255.0, 0, 255).astype(np.uint8)),
+        "a": _b64(np.clip((a_img - a_min) / span * 65535.0, 0, 65535).astype("<u2")),
+        "region": _b64(reg),
+        "region_names": fm["region_names"],
+        "iron": iron,
+        "mesh": {"nodes": int(len(nodes)), "triangles": int(len(tri)), "sectors": fm["n_sectors"]},
+    })
+
+
+# ---------------------------------------------------------------------------
+# build kit: winding plan, diagrams and downloadable files (motorlab.buildkit)
+# ---------------------------------------------------------------------------
+BUILD_ROOT = Path(tempfile.gettempdir()) / "motorlab-ui-build"
+_NAMINGS = ("ABC", "UVW", "RST")
+
+
+def _build_options(naming: str) -> dict:
+    if naming not in _NAMINGS:
+        raise DesignError(f"naming must be one of {_NAMINGS}")
+    return {"naming": naming}
+
+
+def build_plan(design: dict, naming: str = "ABC") -> dict:
+    """The build kit's winding plan (JSON) and its two SVG diagrams."""
+    import motorlab.buildkit as bk
+    build(design)                                   # validate with clear messages first
+    opts = _build_options(naming)
+    try:
+        plan = bk.winding_plan(copy.deepcopy(design), opts)
+        return jsonable({
+            "plan": plan,
+            "winding_svg": bk.winding_diagram_svg(copy.deepcopy(design), options=opts)
+            if "options" in inspect.signature(bk.winding_diagram_svg).parameters
+            else bk.winding_diagram_svg(copy.deepcopy(design)),
+            "connection_svg": bk.connection_diagram_svg(copy.deepcopy(design), options=opts)
+            if "options" in inspect.signature(bk.connection_diagram_svg).parameters
+            else bk.connection_diagram_svg(copy.deepcopy(design)),
+        })
+    except (bk.BuildError, bk.ProfileError) as e:
+        raise DesignError(str(e)) from e
+
+
+def build_files(design: dict, naming: str = "ABC") -> dict:
+    """Write the whole build package (guide, BOM, DXF, STEP, STL) and list it.
+
+    Files are served by the HTTP server under ``/api/build/<token>/<path>`` and
+    as one archive under ``/api/build/<token>.zip``.
+    """
+    import motorlab.buildkit as bk
+    build(design)
+    opts = _build_options(naming)
+    token = hashlib.sha1(json.dumps([design, opts], sort_keys=True).encode()).hexdigest()[:16]
+    out = BUILD_ROOT / token
+    marker = out / ".complete"
+    if not marker.is_file():
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True)
+        try:
+            manifest = bk.build_package(copy.deepcopy(design), str(out), opts)
+        except (bk.BuildError, bk.ProfileError) as e:
+            shutil.rmtree(out, ignore_errors=True)
+            raise DesignError(str(e)) from e
+        marker.write_text(json.dumps(manifest.get("files", {})))
+    described = json.loads(marker.read_text())
+    files = []
+    for f in sorted(p for p in out.rglob("*") if p.is_file() and p.name != ".complete"):
+        rel = f.relative_to(out).as_posix()
+        files.append({"path": rel, "description": described.get(rel, ""), "bytes": f.stat().st_size,
+                      "url": f"api/build/{token}/{rel}"})
+    g = design["geometry"]
+    return {"token": token, "files": files, "zip_url": f"api/build/{token}.zip",
+            "zip_name": f"motor-{g['slots']}s{g['poles']}p-build.zip"}
+
+
+def build_file_path(token: str, rel: str) -> Path | None:
+    """Resolve a download path inside the build cache; None if it is not a file there."""
+    if not token.isalnum():
+        return None
+    root = (BUILD_ROOT / token).resolve()
+    target = (root / rel).resolve()
+    if root not in target.parents or not target.is_file() or target.name == ".complete":
+        return None
+    return target
+
+
+def build_zip(token: str) -> bytes | None:
+    if not token.isalnum() or not (BUILD_ROOT / token / ".complete").is_file():
+        return None
+    root = BUILD_ROOT / token
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(p for p in root.rglob("*") if p.is_file() and p.name != ".complete"):
+            z.write(f, f.relative_to(root).as_posix())
+    return buf.getvalue()
+
+
 PRESETS = _presets()
 
 ROUTES = {
@@ -463,6 +663,9 @@ ROUTES = {
     "operating_point": operating_point,
     "efficiency_map": efficiency_map,
     "combos": combos,
+    "fem_field": fem_field,
+    "build_plan": build_plan,
+    "build_files": build_files,
 }
 
 

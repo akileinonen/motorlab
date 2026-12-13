@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import urllib.parse
 import sys
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,6 +53,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path.startswith("/api/build/"):
+            self._download(path[len("/api/build/"):])
+            return
         if path.startswith("/api/"):
             self._json(call_route(path[5:].strip("/"), {}))
             return
@@ -65,6 +69,30 @@ class Handler(BaseHTTPRequestHandler):
             return
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         self._send(200, target.read_bytes(), ctype)
+
+    def _download(self, rest: str):
+        """/api/build/<token>.zip or /api/build/<token>/<file> from the build cache."""
+        rest = urllib.parse.unquote(rest)
+        if rest.endswith(".zip") and "/" not in rest:
+            data = api.build_zip(rest[:-4])
+            if data is not None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="motor-build.zip"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+        elif "/" in rest:
+            token, rel = rest.split("/", 1)
+            f = api.build_file_path(token, rel)
+            if f is not None:
+                ctype = {".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".md": "text/markdown; charset=utf-8",
+                         ".csv": "text/csv; charset=utf-8", ".json": "application/json", ".dxf": "application/dxf",
+                         ".step": "application/step", ".stl": "model/stl"}.get(f.suffix.lower(), "application/octet-stream")
+                self._send(200, f.read_bytes(), ctype)
+                return
+        self._json({"ok": False, "error": {"type": "not_found", "message": "no such build file; request build_files first"}}, 404)
 
     def do_POST(self):  # noqa: N802
         path = self.path.split("?", 1)[0]

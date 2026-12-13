@@ -1,5 +1,5 @@
 import type {
-  Catalog, ComboRow, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
+  BuildFiles, BuildPlanResult, Catalog, ComboRow, FemField, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
 } from "./types";
 import { isPreview, previewCall } from "./preview";
 
@@ -48,6 +48,12 @@ export const api = {
     call<OperatingPoint>("operating_point", { design, ...o }, s),
   efficiencyMap: (design: Design, o: { n_speed?: number; n_torque?: number; max_speed_rpm?: number } = {}, s?: AbortSignal) =>
     call<EfficiencyMap>("efficiency_map", { design, ...o }, s),
+  femField: (design: Design, o: { rotor_angle_deg?: number; mode?: "open" | "load" | "armature"; i_peak?: number; gamma_deg?: number; n?: number } = {}, s?: AbortSignal) =>
+    call<FemField>("fem_field", { design, ...o }, s),
+  buildPlan: (design: Design, o: { naming?: "ABC" | "UVW" | "RST" } = {}, s?: AbortSignal) =>
+    call<BuildPlanResult>("build_plan", { design, ...o }, s),
+  buildFiles: (design: Design, o: { naming?: "ABC" | "UVW" | "RST" } = {}, s?: AbortSignal) =>
+    call<BuildFiles>("build_files", { design, ...o }, s),
   combos: (o: { max_slots?: number; max_poles?: number; layers?: number; concentrated_only?: boolean } = {}, s?: AbortSignal) =>
     call<{ rows: ComboRow[] }>("combos", o, s),
 };

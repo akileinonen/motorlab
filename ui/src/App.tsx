@@ -10,6 +10,8 @@ import { TorqueTab } from "./results/TorqueTab";
 import { FieldTab } from "./results/FieldTab";
 import { EfficiencyTab } from "./results/EfficiencyTab";
 import { OperatingPointTab } from "./results/OperatingPointTab";
+import { FemTab } from "./fem/FemTab";
+import { BuildTab } from "./build/BuildTab";
 import type { Design } from "./types";
 import { isPreview, previewDetail } from "./preview";
 
@@ -35,8 +37,10 @@ const TABS: { id: ResultsTab; label: string }[] = [
   { id: "emf", label: "Back-EMF" },
   { id: "torque", label: "Torque" },
   { id: "field", label: "Field" },
+  { id: "fem", label: "Flux lines (FEM)" },
   { id: "efficiency", label: "Efficiency map" },
   { id: "operating", label: "Operating point" },
+  { id: "build", label: "Build files" },
 ];
 
 function TopBar() {
@@ -165,6 +169,8 @@ export function App() {
               {tab === "field" && <FieldTab />}
               {tab === "efficiency" && <EfficiencyTab />}
               {tab === "operating" && <OperatingPointTab />}
+              {tab === "fem" && <FemTab />}
+              {tab === "build" && <BuildTab />}
             </div>
           </div>
         </div>

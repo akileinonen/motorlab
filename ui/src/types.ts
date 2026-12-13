@@ -338,3 +338,64 @@ export interface ComboRow {
   harmonic_leakage_factor: number;
   max_parallel_paths: number;
 }
+
+/** One FEM solution resampled on an n x n grid (see ui/server/api.py fem_field). */
+export interface FemField {
+  model: string;
+  mode: "open" | "load" | "armature";
+  rotor_angle_deg: number;
+  gamma_deg: number;
+  i_peak_A: number;
+  currents_A: number[]; // phase-winding currents [A, B, C]
+  torque_Nm: number;
+  flux_linkage_Wb: number[];
+  converged: boolean;
+  solve_time_s: number;
+  n: number; // grid is n x n, row 0 at the top (y = +extent), x to the right
+  extent_m: number; // grid spans [-extent, +extent] in x and y
+  outer_radius_m: number;
+  b_scale_T: number; // bmag byte 255 = this many tesla (fixed, so frames compare)
+  b_max_T: number;
+  a_min: number; // a uint16 0 = a_min, 65535 = a_max  [Wb/m]
+  a_max: number;
+  bmag: string; // base64 uint8[n*n]
+  a: string; // base64 little-endian uint16[n*n]; contour lines of A are flux lines
+  region: string; // base64 uint8[n*n]; 255 = outside the machine
+  region_names: Record<string, string>; // "0": "air", "1": "stator_iron", "2": "rotor_iron", "3": "magnet", "4": "coil"
+  iron: Record<string, number>;
+  mesh: { nodes: number; triangles: number; sectors: number };
+}
+
+/** motorlab.buildkit.winding_plan output; only the parts the UI relies on are typed. */
+export interface BuildPlan {
+  summary: Record<string, unknown>;
+  conventions: Record<string, string>;
+  phases: unknown[];
+  connection: {
+    type: string;
+    parallel_paths: number;
+    terminals: { terminal: string; join: string[] }[];
+    joints: { name: string; join: string[]; insulate?: boolean }[];
+    rotation: { phase_order: string; direction_from_lead_end: string; note: string };
+  };
+  wire: Record<string, unknown>;
+  resistance: Record<string, unknown>;
+  slot_fill: Record<string, unknown>;
+  checks: Record<string, unknown>;
+  warnings: unknown[];
+  bom: { item: string; quantity: number; unit: string; spec: string; note: string }[];
+  steps: { n: number; title: string; text: string; items: unknown[]; kind: string }[];
+}
+
+export interface BuildPlanResult {
+  plan: BuildPlan;
+  winding_svg: string;
+  connection_svg: string;
+}
+
+export interface BuildFiles {
+  token: string;
+  files: { path: string; description: string; bytes: number; url: string }[];
+  zip_url: string;
+  zip_name: string;
+}

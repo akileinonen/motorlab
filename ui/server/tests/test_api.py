@@ -3,6 +3,7 @@ import copy
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -180,3 +181,104 @@ def test_plan_matches_core_winding_plan(design):
             assert [(c["slot_go"] - 1, c["slot_return"] - 1) for c in cp] == \
                    [(c["slot_in"], c["slot_out"]) for c in mp["coils"]]
             assert [c["direction"] for c in cp] == [c["direction"] for c in mp["coils"]]
+
+
+# ---------------------------------------------------------------- FEM field
+def _decode(r):
+    import base64
+    n = r["n"]
+    b = np.frombuffer(base64.b64decode(r["bmag"]), dtype=np.uint8).reshape(n, n) * (r["b_scale_T"] / 255)
+    a = np.frombuffer(base64.b64decode(r["a"]), dtype="<u2").reshape(n, n) / 65535 * (r["a_max"] - r["a_min"]) + r["a_min"]
+    reg = np.frombuffer(base64.b64decode(r["region"]), dtype=np.uint8).reshape(n, n)
+    return b, a, reg
+
+
+@pytest.mark.parametrize("i", [1, 3], ids=[IDS[1], IDS[3]])
+def test_fem_field_grid_and_torque(i):
+    d = DESIGNS[i]
+    e = api.evaluate(d)
+    r = strict(api.fem_field(d, 0.0, "load", n=128))
+    b, a, reg = _decode(r)
+    assert r["converged"] and b.shape == (128, 128)
+    # FEM torque at the rated current agrees with the analytic Kt * I within 15 %
+    assert r["torque_Nm"] == pytest.approx(e["parameters"]["kt_Nm_per_Apeak"] * d["drive"]["i_max"], rel=0.15)
+    # geometry of the raster: outside the machine is masked, all five regions appear inside
+    n = r["n"]
+    xs = np.linspace(-r["extent_m"], r["extent_m"], n)
+    X, Y = np.meshgrid(xs, xs[::-1])
+    R = np.hypot(X, Y)
+    assert (reg[R > r["outer_radius_m"]] == 255).all() and (reg[R < 0.98 * r["outer_radius_m"]] != 255).all()
+    assert set(np.unique(reg[reg != 255])) == {0, 1, 2, 3, 4}
+    # magnets sit at the magnet radii, row 0 is the top (y > 0)
+    rad = e["radii"]
+    lo, hi = sorted((rad["R_r"], rad["R_m"]))
+    mag = reg == 3
+    assert mag.any() and (R[mag] > lo - 2 * xs[1] + 2 * xs[0]).all() and (R[mag] < hi + 2 * (xs[1] - xs[0])).all()
+    # B_r in the gap from the raster of A: mean |B| in the air gap is plausible (0.3 .. 1.3 T)
+    g_lo, g_hi = sorted((rad["R_m"], rad["R_s"]))
+    gap = (R > g_lo) & (R < g_hi)
+    assert 0.3 < b[gap].mean() < 1.3
+
+
+def test_fem_modes_and_rotation():
+    d = DESIGNS[1]                                   # 9s6p, fast
+    oc = api.fem_field(d, 0.0, "open", n=96)
+    arm = api.fem_field(d, 0.0, "armature", n=96)
+    assert oc["currents_A"] == [0.0, 0.0, 0.0] and abs(oc["torque_Nm"]) < 0.25
+    assert abs(arm["torque_Nm"]) < 0.02 and arm["b_max_T"] < oc["b_max_T"]
+    assert abs(sum(arm["currents_A"])) < 1e-9
+    # open circuit: turning the rotor by one pole pitch reverses the field
+    b0, a0, _ = _decode(oc)
+    b1, a1, _ = _decode(api.fem_field(d, 360.0 / d["geometry"]["poles"], "open", n=96))
+    assert np.abs(b0 - b1).mean() < 0.06            # |B| is the same pattern (slots are fixed: 9 slots, so only roughly)
+    with pytest.raises(api.DesignError):
+        api.fem_field(d, 0.0, "nope")
+
+
+def test_fem_currents_match_core_fem_convention():
+    from motorlab.fem import MotorFEM
+    d = DESIGNS[1]
+    m, drive, _ = api.build(d)
+    alpha = 0.3
+    mine = m.phase_currents(np.array([alpha]), drive.i_max, "sine", 0.0)[:, 0]
+    assert np.allclose(mine, MotorFEM(m).phase_currents(alpha, drive.i_max, 0.0), atol=1e-9)
+
+
+# ---------------------------------------------------------------- build kit
+def test_build_plan_and_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "BUILD_ROOT", tmp_path)
+    d = DESIGNS[0]
+    p = strict(api.build_plan(d))
+    assert p["winding_svg"].lstrip().startswith("<svg") and p["connection_svg"].lstrip().startswith("<svg")
+    assert p["plan"]["summary"]["slots"] == 12 and p["plan"]["bom"] and p["plan"]["steps"]
+    f = strict(api.build_files(d, naming="UVW"))
+    paths = {x["path"] for x in f["files"]}
+    assert {"winding_guide.html", "bom.csv", "cad/stator_lamination.dxf", "cad/stator_core.step", "cad/stator_core.stl"} <= paths
+    assert api.build_files(d, naming="UVW")["token"] == f["token"]          # cached
+    assert api.build_file_path(f["token"], "bom.csv").is_file()
+    assert api.build_file_path(f["token"], "../../etc/passwd") is None
+    assert api.build_file_path("../x", "bom.csv") is None
+    assert api.build_file_path(f["token"], ".complete") is None
+    import io, zipfile
+    z = zipfile.ZipFile(io.BytesIO(api.build_zip(f["token"])))
+    assert set(z.namelist()) == paths
+    assert api.build_zip("nope") is None
+    with pytest.raises(api.DesignError):
+        api.build_plan(d, naming="XYZ")
+
+
+def test_build_download_over_http(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "BUILD_ROOT", tmp_path)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+    srv.verbose = False
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}/"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        f = api.build_files(DESIGNS[1])
+        assert opener.open(base + f["files"][0]["url"]).read()
+        assert opener.open(base + f["zip_url"]).read()[:2] == b"PK"
+        with pytest.raises(urllib.error.HTTPError):
+            opener.open(base + f"api/build/{f['token']}/..%2F..%2Fsecret")
+    finally:
+        srv.shutdown()

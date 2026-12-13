@@ -89,6 +89,9 @@ class SPMMachine:
     """Surface-PM machine: geometry + winding + materials -> circuit parameters."""
 
     machine_type = "spm"
+    # share of the excess tip flux that behaves as if the tip were air; calibrated
+    # against nonlinear FEM over 11 geometries (see docs/VALIDATION.md)
+    TIP_TRANSPARENCY = 0.6
 
     def __init__(self, geometry: SPMGeometry, winding: WindingSpec, magnet="N42",
                  steel="M270-35A", rotor_steel="MildSteel", n_harm: int = 40,
@@ -101,6 +104,7 @@ class SPMMachine:
         self.n_harm = n_harm
         self.saturation = saturation
         self._sat_cache: dict = {}
+        self._tip_cache: dict = {}
         self.winding = Winding(geometry.slots, geometry.poles, layers=winding.layers,
                                coil_span=winding.coil_span)
         if winding.parallel_paths not in self.winding.valid_parallel_paths():
@@ -145,12 +149,51 @@ class SPMMachine:
     # ------------------------------------------------------------------
     # open-circuit field and flux linkage
     # ------------------------------------------------------------------
+    def tip_saturation(self, T_magnet: float = 20.0) -> dict:
+        """Effective slot opening when thin tooth tips saturate.
+
+        Each tip overhang must carry the gap flux arriving over its own length
+        plus half the slot opening (fringing): phi_need = B_gap (overhang + b_o/2).
+        It can carry at most phi_cap = B_sat * tip height.  The excess flux
+        finds the tip magnetically transparent, i.e. the slot opening looks
+        wider by (phi_need - phi_cap) / B_gap on each side.  The widened
+        opening enters Carter's coefficient.  B_sat is taken where the steel
+        needs H = 30 kA/m (about 2.0 T for silicon steel).
+        """
+        key = round(T_magnet, 3)
+        if key in self._tip_cache:
+            return self._tip_cache[key]
+        g = self.geom
+        res = {"slot_opening_eff": g.slot_opening, "tip_flux_ratio": 0.0, "carter": self.carter}
+        if self.saturation:
+            f0 = slotless_field(self.R_s_eff, g.R_m, g.R_r, g.p, self.magnet.Br(T_magnet),
+                                self.magnet.mu_r, g.magnet_arc_ratio, g.magnetization, 15)
+            th = np.linspace(0, 0.5 * g.magnet_arc_ratio * pi / g.poles, 21)
+            Bg = float(np.mean(np.cos(np.outer(th, f0.k)) @ f0.Br(self.R_s_eff)))
+            span = g.slot_pitch_gap - g.slot_opening
+            overhang = max(0.5 * (span - g.tooth_width), 0.0)
+            Bt_, Ht_ = self.steel._bh_arrays()
+            B_sat = float(np.interp(3.0e4, Ht_, Bt_))
+            need = Bg * (overhang + 0.5 * g.slot_opening)
+            cap = B_sat * g.tooth_tip_height
+            res["tip_flux_ratio"] = need / cap
+            if overhang > 0 and need > cap:
+                w_ex = min(self.TIP_TRANSPARENCY * (need - cap) / Bg, overhang)
+                b_eff = g.slot_opening + 2 * w_ex
+                res["slot_opening_eff"] = b_eff
+                res["carter"] = carter_coefficient(g.slot_pitch_gap, b_eff, self.g_eff)
+        self._tip_cache[key] = res
+        return res
+
     def field(self, T_magnet: float = 20.0) -> GapField:
+        """Open-circuit field of the equivalent slotless machine (Carter-corrected bore)."""
         key = round(T_magnet, 3)
         if key not in self._field_cache:
             g = self.geom
+            kc = self.tip_saturation(T_magnet)["carter"]
+            R_eff = g.R_m + g.sgn * (g.airgap + (kc - 1.0) * self.g_eff)
             self._field_cache[key] = slotless_field(
-                self.R_s_eff, g.R_m, g.R_r, g.p, self.magnet.Br(T_magnet),
+                R_eff, g.R_m, g.R_r, g.p, self.magnet.Br(T_magnet),
                 self.magnet.mu_r, g.magnet_arc_ratio, g.magnetization, self.n_harm)
         return self._field_cache[key]
 
@@ -161,32 +204,48 @@ class SPMMachine:
         """(k, R*B_k) on the effective stator surface, skew and saturation included."""
         f = self.field(T_magnet)
         s = self.saturation_factor(T_magnet) if (saturated and self.saturation) else 1.0
-        return f.k, s * self.R_s_eff * f.Br(self.R_s_eff) * self._skew_factor(f.k)
+        return f.k, s * f.R_s * f.Br(f.R_s) * self._skew_factor(f.k)
+
+    def _yoke_flux_per_length(self, T_magnet: float):
+        """Peak flux per metre of stack carried by (stator yoke, rotor yoke), linear iron.
+
+        The stator yoke carries half the flux that crosses the bore per pole;
+        the rotor yoke carries half the flux leaving the rotor iron surface,
+        which additionally contains the magnet-to-magnet leakage.
+        """
+        g = self.geom
+        f = self.field(T_magnet)
+        th = np.linspace(0, pi / g.p, 181)
+        Fs = np.sin(np.outer(th, f.k)) @ (f.R_s * f.Br(f.R_s) / f.k)
+        Fr = np.sin(np.outer(th, f.k)) @ (g.R_r * f.Br_magnet(g.R_r) / f.k)
+        return float(np.abs(Fs).max()), float(np.abs(Fr).max())
 
     def _linear_iron_B(self, T_magnet: float):
         """Peak tooth / stator-yoke / rotor-yoke B [T] with infinitely permeable iron."""
         g = self.geom
         f = self.field(T_magnet)
-        k, RB = f.k, self.R_s_eff * f.Br(self.R_s_eff)
+        k, RB = f.k, f.R_s * f.Br(f.R_s)
         alpha = np.linspace(0, 2 * pi / g.p, 360, endpoint=False)
         F0 = np.sin(np.outer(-alpha, k)) @ (RB / k)
         F1 = np.sin(np.outer(g.slot_pitch_angle - alpha, k)) @ (RB / k)
-        yoke = np.abs(F0).max()
+        ys, yr = self._yoke_flux_per_length(T_magnet)
         return (np.abs(F1 - F0).max() / (g.tooth_width * self.steel.stacking),
-                yoke / (g.stator_yoke * self.steel.stacking),
-                yoke / (g.rotor_yoke * self.rotor_steel.stacking))
+                ys / (g.stator_yoke * self.steel.stacking),
+                yr / (g.rotor_yoke * self.rotor_steel.stacking))
 
     def saturation_factor(self, T_magnet: float = 20.0) -> float:
-        """Flux reduction factor s <= 1 from the MMF drop in the iron.
+        """Flux reduction factor s <= 1 from the MMF drop in teeth and yokes.
 
-        One-loop magnetic circuit per pole: the magnet MMF that drives flux
-        Phi0 through gap + magnet with ideal iron must also cover the iron
-        MMF drop when the iron is real:
+        One-loop magnetic circuit per pole: the magnet MMF that drives the
+        flux through gap + magnet with ideal iron (F_gap) must also cover the
+        iron MMF drop when the iron is real:
 
             s + F_iron(s B_lin) / F_gap = 1
+            F_iron = H_tooth l_tooth + 2/3 (H_sy l_sy + H_ry l_ry)
 
-        F_iron = H_tooth * tooth length + (2/3) H_yoke * half a pole pitch of
-        each yoke (2/3 accounts for the yoke flux varying along the path).
+        with yoke path lengths of half a pole pitch (2/3: the yoke flux varies
+        along the path).  Tooth-tip saturation is handled separately in
+        :meth:`tip_saturation`.
         """
         key = round(T_magnet, 3)
         if key in self._sat_cache:
@@ -196,8 +255,9 @@ class SPMMachine:
         Bt, Bsy, Bry = self._linear_iron_B(T_magnet)
         f = self.field(T_magnet)
         th = np.linspace(0, 0.5 * g.magnet_arc_ratio * pi / g.poles, 31)
-        Bg = float(np.mean(np.cos(np.outer(th, f.k)) @ f.Br(self.R_s_eff)))
-        F_gap = Bg * (self.carter * g.airgap + g.magnet_thickness / self.magnet.mu_r) / MU0
+        Bg = float(np.mean(np.cos(np.outer(th, f.k)) @ f.Br(f.R_s)))
+        kc = self.tip_saturation(T_magnet)["carter"]
+        F_gap = Bg * (kc * g.airgap + g.magnet_thickness / self.magnet.mu_r) / MU0
         l_t = g.slot_depth + g.tooth_tip_height
         l_sy = pi * abs(g.R_slot_bottom + g.sgn * g.stator_yoke / 2) / g.poles
         l_ry = pi * abs(g.R_r - g.sgn * g.rotor_yoke / 2) / g.poles
@@ -456,18 +516,20 @@ class SPMMachine:
         F1 = np.sin(np.outer(th1 - alpha, k)) @ (RB / k)
         tooth_flux = F1 - F0                                    # per metre of stack
         yoke_flux = np.abs(F0).max()
+        sat0 = self.saturation_factor(T_magnet) if self.saturation else 1.0
         B_tooth = np.abs(tooth_flux).max() / (g.tooth_width * self.steel.stacking)
         B_sy = yoke_flux / (g.stator_yoke * self.steel.stacking)
-        B_ry = yoke_flux / (g.rotor_yoke * self.rotor_steel.stacking)
+        B_ry = sat0 * self._yoke_flux_per_length(T_magnet)[1] / (g.rotor_yoke * self.rotor_steel.stacking)
         f = self.field(T_magnet)
         sat = self.saturation_factor(T_magnet) if self.saturation else 1.0
         th = np.linspace(-pi / g.poles, pi / g.poles, 181)
-        B_gap = sat * f.waveform(self.R_s_eff, th)
+        B_gap = sat * f.waveform(f.R_s, th)
         half_arc = g.magnet_arc_ratio * pi / g.poles
         return {
             "saturation_factor": float(sat),
             "B_tooth": float(B_tooth), "B_stator_yoke": float(B_sy), "B_rotor_yoke": float(B_ry),
-            "B_gap_fund": float(sat * abs(f.Br(self.R_s_eff)[0])),
+            "B_gap_fund": float(sat * abs(f.Br(f.R_s)[0])),
+            "slot_opening_effective": float(self.tip_saturation(T_magnet)["slot_opening_eff"]),
             "B_gap_mean_over_magnet": float(np.mean(B_gap[np.abs(th) <= half_arc])),
             "flux_per_pole": float(2 * yoke_flux * g.stack_length),
         }
@@ -553,24 +615,58 @@ class SPMMachine:
     # ------------------------------------------------------------------
     # cogging (analytical estimate)
     # ------------------------------------------------------------------
-    def cogging_torque(self, alpha, T_magnet: float = 20.0, n_theta: int = 0,
-                       n_layers: int = 6) -> np.ndarray:
-        """Cogging torque estimate [N m] from the co-energy of the magnet field.
+    def subdomain(self, T_magnet: float = 20.0):
+        """Exact slotted-field model (ideal iron), cached per magnet temperature."""
+        from .subdomain import SubdomainModel
+        key = round(T_magnet, 3)
+        cache = self.__dict__.setdefault("_sd_cache", {})
+        if key not in cache:
+            cache[key] = SubdomainModel(self, T_magnet)
+        return cache[key]
 
-        With the magnets acting as a fixed MMF, the co-energy of the gap +
-        magnet region is modelled as
+    def cogging_torque(self, alpha, T_magnet: float = 20.0, method: str = "subdomain") -> np.ndarray:
+        """Cogging torque [N m] at rotor angle(s) alpha.
+
+        method "subdomain" (default): exact 2-D solution for infinitely
+        permeable iron (see :mod:`motorlab.pmsm.subdomain`); within a few
+        percent of linear FEM.  Saturation is *not* included and can change
+        cogging by a factor of 2-4 in either direction in heavily loaded
+        designs - confirm those with nonlinear FEM.
+
+        method "energy": fast co-energy estimate with a conformal-map
+        permeance, order of magnitude only (kept for reference).
+        """
+        a = np.atleast_1d(np.asarray(alpha, float))
+        if method == "subdomain":
+            NL = self.winding.cogging_periods_per_rev
+            cg = self._cogging_period(T_magnet)
+            # periodic interpolation by Fourier series over one cogging period
+            h = np.fft.rfft(cg) / len(cg)
+            n = np.arange(len(h))
+            w = np.where(n == 0, 1.0, 2.0)
+            w[-1] = 1.0 if len(cg) % 2 == 0 else 2.0
+            return (w * h * np.exp(1j * np.outer(a, n * NL))).real.sum(axis=1)
+        if method == "energy":
+            return self._cogging_energy(a, T_magnet)
+        raise ValueError("method must be 'subdomain' or 'energy'")
+
+    def _cogging_period(self, T_magnet: float) -> np.ndarray:
+        key = round(T_magnet, 3)
+        cache = self.__dict__.setdefault("_cogp_cache", {})
+        if key not in cache:
+            cache[key] = self.subdomain(T_magnet).cogging(48)["torque"]
+        return cache[key]
+
+    def _cogging_energy(self, alpha, T_magnet: float = 20.0, n_theta: int = 0,
+                        n_layers: int = 6) -> np.ndarray:
+        """Co-energy cogging estimate:
 
             W'(alpha) = L / (2 mu0) * int int B_sl^2(r, theta - alpha) lambda(r, theta) r dr dtheta
             T_cog = + dW'/dalpha
 
-        where B_sl is the exact slotless radial field and lambda the
-        conformal-map relative permeance of the slotted bore (first power:
-        B_sl^2 lambda = mu0^2 F^2 / (g0 g(theta)) for a fixed MMF F).  The
-        radial integral runs over ``n_layers`` shells between the rotor iron
-        and the bore.  The period, lcm(Qs, 2p) per revolution, is exact; the
-        amplitude is an engineering estimate - see docs/VALIDATION.md for
-        measured accuracy against the FEM solver, and use
-        :meth:`motorlab.fem.polar.PolarFEM.cogging` when the value matters.
+        B_sl is the slotless radial field, lambda the conformal-map relative
+        permeance (first power: B_sl^2 lambda = mu0^2 F^2 / (g0 g(theta)) for a
+        fixed MMF F).  Right period and sign, amplitude 1.4-4x too high.
         """
         key = (round(T_magnet, 3), n_theta, n_layers)
         cache = getattr(self, "_cog_cache", {})
@@ -590,7 +686,7 @@ class SPMMachine:
         theta = 2 * pi * np.arange(n_theta) / n_theta
         f = slotless_field(g.R_s, g.R_m, g.R_r, g.p, self.magnet.Br(T_magnet), self.magnet.mu_r,
                            g.magnet_arc_ratio, g.magnetization, self.n_harm)
-        sat = self.saturation_factor(T_magnet) if self.saturation else 1.0
+        sat = 1.0
         m = np.arange(NL, min(n_theta // 2, 8 * NL + 1), NL)
         coef = np.zeros(len(m), complex)
         # midpoint rule over radial shells between rotor iron and bore
@@ -616,10 +712,10 @@ class SPMMachine:
         coef *= _sinc(m * np.deg2rad(g.skew_deg) / 2.0)
         return m, coef
 
-    def cogging_peak(self, T_magnet: float = 20.0) -> float:
+    def cogging_peak(self, T_magnet: float = 20.0, method: str = "subdomain") -> float:
         NL = self.winding.cogging_periods_per_rev
-        a = np.linspace(0, 2 * pi / NL, 64, endpoint=False)
-        return float(np.abs(self.cogging_torque(a, T_magnet)).max())
+        a = np.linspace(0, 2 * pi / NL, 96, endpoint=False)
+        return float(np.abs(self.cogging_torque(a, T_magnet, method)).max())
 
     # ------------------------------------------------------------------
     def parameters(self, T_winding: float = 20.0, T_magnet: float = 20.0) -> dict:

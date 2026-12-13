@@ -380,10 +380,10 @@ class MotorFEM:
         phase symmetry psi_b(theta) = psi_a(theta - 120 deg) and the half-wave
         symmetry psi(theta + 180 deg) = -psi(theta).
 
-        Returns alpha, psi (3, n) [Wb], dpsi_dalpha (3, n) [V s / rad mech]
-        (multiply by the mechanical speed to get the phase back-EMF, e = -omega dpsi/dalpha
-        in the motor sign convention the magnitude is what matters), harmonic
-        amplitudes of psi and of the EMF, and cogging-free quantities psi_m, ke.
+        Returns alpha, psi (3, n) [Wb], dpsi_dalpha (3, n) [V s per mechanical rad]
+        (times the mechanical speed = phase back-EMF), harmonic amplitudes of
+        psi and of the EMF by electrical order, psi_1 (fundamental PM flux
+        linkage), ke_phase_peak = p psi_1 and the cogging torque samples.
         """
         return self._period_sweep(0.0, 0.0, n_points, **kw)
 
@@ -429,7 +429,7 @@ class MotorFEM:
         # energy-balance torque: T = i . dpsi/dalpha - dW/dalpha  (period: 60 deg electrical)
         dW6 = _spectral_derivative(W6, 2 * pi / (6 * self.p))
         T = np.tile(np.sum(cur6 * dpsi[:, :n6], axis=0) - dW6, 6)
-        nh = min(len(order), 26)
+        odd = order[1:min(len(order), 26):2]            # even orders vanish by half-wave symmetry
         psi_d, psi_q = self.to_dq(alpha, psi)
         i_d, i_q = -i_peak * np.sin(np.deg2rad(gamma_deg)), i_peak * np.cos(np.deg2rad(gamma_deg))
         mean = float(T.mean())
@@ -441,10 +441,10 @@ class MotorFEM:
             "torque_mean": mean, "torque_mean_arkkio": float(Ta.mean()),
             "torque_mean_vw": float(Tv.mean()),
             "torque_ripple_pp": float(np.ptp(fine)),
-            "torque_ripple_pct": float(100 * np.ptp(fine) / abs(mean)) if abs(mean) > 1e-12 else float("nan"),
-            "psi_harmonics": {"order": order[:nh].tolist(), "amplitude": amp[:nh].tolist()},
-            "emf_harmonics_per_rad_s": {"order": order[:nh].tolist(),
-                                        "amplitude": (amp[:nh] * order[:nh] * self.p).tolist()},
+            "torque_ripple_pct": float(100 * np.ptp(fine) / abs(mean)) if abs(mean) > 1e-9 else None,
+            "psi_harmonics": {"order": odd.tolist(), "amplitude": amp[odd].tolist()},
+            "emf_harmonics_per_rad_s": {"order": odd.tolist(),
+                                        "amplitude": (amp[odd] * odd * self.p).tolist()},
             "psi_1": float(amp[1]),
             "ke_phase_peak": float(amp[1] * self.p),      # V s / rad(mech), fundamental
             "psi_d": float(psi_d.mean()), "psi_q": float(psi_q.mean()),
@@ -456,8 +456,8 @@ class MotorFEM:
             if not self.slotless_ideal else None,
         }
         e = np.asarray(res["emf_harmonics_per_rad_s"]["amplitude"])
-        if e[1] > 0:
-            res["emf_thd"] = float(np.sqrt(np.sum(e[2:] ** 2)) / e[1])
+        if e[0] > 0:
+            res["emf_thd"] = float(np.sqrt(np.sum(e[1:] ** 2)) / e[0])
         return res
 
     # ------------------------------------------------------------------
@@ -618,7 +618,7 @@ class MotorFEM:
         A = self.nodal_A(sol)
         Bx = np.where(m.elem_rotor, sol.Bx * ca - sol.By * sa, sol.Bx)
         By = np.where(m.elem_rotor, sol.Bx * sa + sol.By * ca, sol.By)
-        nodes, tris, tri = m.band_elements(sol.alpha)[0], None, m.tri
+        tri = m.tri
         band_nodes, band_sgn, bxe, bye = m.band_elements(sol.alpha)
         # band triangles are drawn with their own vertices (they may wrap around the sector)
         nb = len(band_nodes)
@@ -733,6 +733,52 @@ class MotorFEM:
         out.update(hysteresis_W=tot_h, eddy_W=tot_e, total_W=tot_h + tot_e,
                    torque_mean=float(np.mean([s.torque for s in sols])),
                    converged=bool(all(s.converged for s in sols)))
+        return out
+
+    def report(self, i_peak: float = 0.0, gamma_deg: float = 0.0, speed_rpm: float | None = None,
+               n_points: int = 72, waveforms: bool = False) -> dict:
+        """One-call, JSON-serialisable FEM evaluation of the machine for agents and scripts.
+
+        Runs the open-circuit sweep and the cogging sweep, and with ``i_peak`` > 0
+        also the load sweep, inductances at the operating point and the
+        demagnetisation check; with ``speed_rpm`` the iron loss.
+        """
+        def js(v):
+            if isinstance(v, dict):
+                return {k: js(x) for k, x in v.items()}
+            if isinstance(v, np.ndarray):
+                return v.tolist()
+            if isinstance(v, (np.floating, np.integer, np.bool_)):
+                return v.item()
+            return v
+        wave_keys = ("alpha", "theta_e", "psi", "dpsi_dalpha", "torque", "torque_arkkio",
+                     "torque_vw", "energy")
+
+        def trim(d):
+            return js(d if waveforms else {k: v for k, v in d.items() if k not in wave_keys})
+        oc = self.open_circuit(n_points)
+        cg = self.cogging(max(12, n_points // 6))
+        a_d = self.d_axis_angle()
+        s0 = self.solve(a_d)
+        out = {"mesh": js(self.summary()),
+               "open_circuit": trim(oc),
+               "cogging": trim(cg),
+               "iron_flux_density_no_load": js(self.iron_flux_densities(s0)),
+               "kt_no_load_Nm_per_A_peak": 1.5 * self.p * oc["psi_1"]}
+        if i_peak:
+            ld = self.load(i_peak, gamma_deg, n_points)
+            i_d, i_q = ld["i_d"], ld["i_q"]
+            sl = self.solve(a_d, self.dq_currents(a_d, i_d, i_q))
+            # worst case for the magnets: the same current amplitude on the negative d-axis
+            sd = self.solve(a_d, self.dq_currents(a_d, -abs(i_peak), 0.0))
+            out.update(load=trim(ld), inductances=js(self.inductances(i_d=i_d, i_q=i_q)),
+                       iron_flux_density_load=js(self.iron_flux_densities(sl)),
+                       demagnetization=js(self.demagnetization(sl)),
+                       demagnetization_full_negative_id=js(self.demagnetization(sd)))
+        if speed_rpm:
+            out["iron_loss"] = js(self.iron_loss(speed_rpm, i_peak, gamma_deg, n_points=min(n_points, 48)))
+        out["converged"] = bool(oc["converged"] and cg["converged"] and
+                                out.get("load", {}).get("converged", True))
         return out
 
     def summary(self) -> dict:

@@ -96,3 +96,14 @@ def test_dq_flux_map_and_saturation():
     assert b["torque"] / 40.0 < a["torque"] / 10.0
     # negative d-axis current weakens the d-axis flux
     assert fem.dq_flux(-20.0, 0.0)["psi_d"] < fem.dq_flux(0.0, 0.0)["psi_d"]
+
+
+def test_report_is_strict_json():
+    import json
+    m = make_machine(slots=9, poles=6, tooth_width=0.008, stator_yoke=0.007)
+    rep = MotorFEM(m).report(i_peak=10.0, speed_rpm=3000.0, n_points=36)
+    json.dumps(rep, allow_nan=False)
+    assert rep["converged"]
+    assert rep["load"]["torque_mean"] == pytest.approx(10.0 * rep["kt_no_load_Nm_per_A_peak"], rel=0.05)
+    assert rep["iron_loss"]["total_W"] > 0 and rep["demagnetization"]["safe"]
+    assert set(rep) >= {"mesh", "open_circuit", "cogging", "load", "inductances", "iron_loss"}

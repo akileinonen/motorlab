@@ -173,7 +173,27 @@ Every item below is an automated test in `tests/fem`.
 | Independent solver (`fem/polar.py`, polar grid with snapped geometry) on the same snapped dimensions | second FE code | flux linkage within 2 %, torque within 3 % |
 | Analytic machine model on six layouts (12s10p, 12s14p outer rotor, 12s8p single layer, open slots, 24s4p distributed, 9s6p parallel magnets) | `SPMMachine` | PM flux linkage within 6 %, mean torque within 7 % (differences are saturation and slotting, which the FEM resolves) |
 
-MESH_TABLE
+### Mesh convergence
+
+Nonlinear iron, 10 A peak q-axis current. `refine` scales every element
+length; unknowns are for one symmetry sector.
+
+| Machine | refine | unknowns | PM flux linkage [mWb] | mean torque [N m] | Arkkio mean torque [N m] | torque ripple p-p [N m] | cogging peak [N m] |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 9s6p | 1.0 | 9600 | 25.575 | 1.1502 | 1.1548 | 0.575 | 0.307 |
+| 9s6p | 1.4 | 17952 | 25.598 | 1.1512 | 1.1545 | 0.569 | 0.304 |
+| 9s6p | 1.8 | 28560 | 25.610 | 1.1517 | 1.1540 | 0.557 | 0.300 |
+| 9s6p | 2.6 | 59520 | 25.621 | 1.1523 | 1.1536 | 0.562 | 0.301 |
+| 12s10p | 1.0 | 20880 | 24.450 | 1.8327 | 1.8277 | 0.117 | 0.060 |
+| 12s10p | 1.5 | 28980 | 24.455 | 1.8330 | 1.8326 | 0.116 | 0.059 |
+
+Flux linkage and mean torque change by less than 0.2 % from the default mesh
+to one with six times the unknowns. Cogging torque and torque ripple, which
+depend on the field near the tooth-tip and magnet corners, are converged to
+about 2 to 3 %. The 9s6p test machine is deliberately saturated (2 T in the
+rotor yoke); its cogging has a dominant second harmonic that disappears with
+linear iron, where the waveform agrees with the analytic model. Both FE
+solvers show this.
 
 ## Field map for plotting
 

@@ -87,15 +87,39 @@ One magnetic loop per pole: `s + F_iron(s B_lin) / F_gap = 1`,
 The rotor yoke carries the flux leaving the rotor iron surface (this includes
 magnet-to-magnet leakage, taken from the field solution inside the magnet).
 
-## 7. Cogging torque (estimate)
+## 7. Slotted field and cogging torque (subdomain model)
 
-Co-energy of the gap + magnet region with the magnets as fixed MMF sources:
+Exact 2-D solution for infinitely permeable iron, vector potential `A_z`
+(`B_r = (1/r) dA/dtheta`, `B_theta = -dA/dr`), in three kinds of region
+(`pmsm/subdomain.py`):
 
-    W'(alpha) = L / (2 mu0) int int B_sl^2(r, theta - alpha) lambda(r, theta) r dr dtheta,   T = dW'/dalpha
+* magnet ring: `laplace(A) = -(mu0/r) sum_k (M_tk + k M_rk) sin(k(theta - alpha))`
+* air gap: `laplace(A) = 0`, `A = [a u + b v] cos(k theta) + [c u + d v] sin(k theta)`
+* each slot, modelled as a radial-sided slot of the opening's width down to the
+  slot bottom `R_b`, with `H_r = 0` on its walls and `H_theta = 0` on its bottom:
+  `A_j = A0_j + sum_m A_jm w_m(r) cos(F_m x)`, `F_m = m pi / beta`,
+  `w_m = cosh(F_m ln(r/R_b)) / cosh(F_m ln(R_s/R_b))`
 
-`lambda` is the Zhu-Howe conformal-map relative permeance of one slot. Period
-and sign are right; the amplitude is an order-of-magnitude estimate. Use FEM
-for the value.
+Magnet and gap unknowns are eliminated per harmonic (interface conditions at
+`R_m`, `H_theta = 0` on the rotor iron), which leaves a relation on the bore
+between `X = A(R_s)` and `Y = dA/dr(R_s)`: `Y_k = p_k X_k + q_k Gamma_k (sin k alpha | -cos k alpha)`.
+On the bore `Y = 0` over the teeth and `A`, `H_theta` are continuous across
+each opening. Galerkin projection removes the slot unknowns:
+
+    Y = (2 / (pi beta)) G diag(w'_m) G^T X          (N - P) X = q Gamma
+
+`G` holds the closed-form overlap integrals of slot modes and gap harmonics.
+The matrix does not depend on rotor position: one LU factorisation, then one
+back-substitution per position. Torque is the Maxwell stress in the gap,
+
+    T = sgn (pi L r / mu0) sum_k k (A_ck A_sk' - A_sk A_ck')
+
+which is independent of the radius `r` in an exact solution (tested). The
+slot constants `A0_j` give the slotted flux linkage.
+
+Limits: iron saturation is not included, and the widening of the slot behind
+the tooth tips is ignored. The older co-energy estimate is kept as
+`cogging_torque(..., method="energy")`.
 
 ## 8. Losses
 

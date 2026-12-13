@@ -66,16 +66,28 @@ def test_inductance(kw):
 
 
 @pytest.mark.parametrize("kw", CASES[:3])
-def test_cogging_estimate_within_factor_of_fem(kw):
-    m, fem = pair(kw, cells_per_cogging_period=16)
+def test_cogging_subdomain_vs_fem(kw):
+    """Exact ideal-iron cogging (subdomain) against linear FEM over a full period."""
+    m, fem = pair(kw, min_cells_per_slot=80)
     cg = fem.cogging(mu_r_iron=1e5)
     ana = m.cogging_torque(cg["alpha"])
-    # same period and sign; the analytic amplitude is only an order-of-magnitude
-    # estimate (it tends to overestimate), so the band is wide on purpose
+    assert np.allclose(ana, cg["torque"], atol=0.22 * cg["peak"])
+    assert np.abs(ana).max() == pytest.approx(cg["peak"], rel=0.2)
+    # the fast energy estimate only has to get sign and order of magnitude
+    est = m.cogging_torque(cg["alpha"], method="energy")
     i = np.argmax(np.abs(cg["torque"]))
-    assert np.sign(ana[i]) == np.sign(cg["torque"][i])
-    assert 0.5 < np.abs(ana).max() / cg["peak"] < 4.0
-    assert abs(cg["torque"][0]) < 0.02 * cg["peak"] and abs(cg["torque"][-1]) < 0.02 * cg["peak"]
+    assert np.sign(est[i]) == np.sign(cg["torque"][i])
+    assert 0.5 < np.abs(est).max() / cg["peak"] < 4.0
+
+
+@pytest.mark.parametrize("kw", CASES)
+def test_subdomain_flux_linkage_vs_fem(kw):
+    """Slotted open-circuit flux linkage from the subdomain model vs linear FEM."""
+    m, fem = pair(kw)
+    for k in (0, 5, 13):
+        s = fem.solve(k, mu_r_iron=1e5)
+        sub = m.subdomain().flux_linkage(k * fem.dth)[:, 0]
+        assert np.allclose(s.flux_linkage, sub, atol=0.004 * np.abs(sub).max())
 
 
 @pytest.mark.parametrize("kw", [dict(rotor="inner"), dict(rotor="outer", poles=14),

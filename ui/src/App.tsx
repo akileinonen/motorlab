@@ -11,6 +11,19 @@ import { FieldTab } from "./results/FieldTab";
 import { EfficiencyTab } from "./results/EfficiencyTab";
 import { OperatingPointTab } from "./results/OperatingPointTab";
 import type { Design } from "./types";
+import { isPreview, previewDetail } from "./preview";
+
+function PreviewBanner() {
+  const mode = useStore((s) => s.previewMode);
+  if (mode === "off") return null;
+  return (
+    <div className="preview-banner" data-testid="preview-banner" data-mode={mode}>
+      {mode === "loading" && <><span className="spinner" /> Web preview: showing precomputed results for the presets while the simulator loads in your browser (about 40 MB, first time only).</>}
+      {mode === "live" && <>● Web preview, live: the motorlab Python simulator is running in your browser. Every edit is recomputed.</>}
+      {mode === "precomputed" && <>Web preview with precomputed results for the presets only. The 3D model follows your edits, the numbers do not, because the in-browser simulator <span title={previewDetail()}>could not be loaded</span>. Run motorlab on your computer for live simulation.</>}
+    </div>
+  );
+}
 
 const TABS: { id: ResultsTab; label: string }[] = [
   { id: "summary", label: "Summary" },
@@ -57,7 +70,7 @@ function TopBar() {
         {s.catalog?.presets.map((p) => <option key={p.name} value={p.name} title={p.description}>{p.name}</option>)}
       </select>
       <button className="btn" onClick={() => fileRef.current?.click()}>Open…</button>
-      <button className="btn" onClick={save} disabled={!s.design}>Save JSON</button>
+      {!isPreview() && <button className="btn" onClick={save} disabled={!s.design}>Save JSON</button>}
       <input ref={fileRef} type="file" accept="application/json,.json" hidden
         onChange={(e) => { const f = e.target.files?.[0]; if (f) void open(f); e.target.value = ""; }} />
       <button className="btn icon" onClick={s.undo} disabled={!s.past.length} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
@@ -117,6 +130,7 @@ export function App() {
   return (
     <div className="app">
       <TopBar />
+      <PreviewBanner />
       {!design ? (
         <div className="pad">
           {serverError

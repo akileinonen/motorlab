@@ -20,7 +20,8 @@ export function useSim<T, O>(
   enabled = true,
 ): SimState<T> {
   const design = useStore((s) => s.evaluation?.design ?? null);
-  const key = design ? `${name}|${JSON.stringify(opts)}|${JSON.stringify(design)}` : "";
+  const epoch = useStore((s) => s.backendEpoch);
+  const key = design ? `${epoch}|${name}|${JSON.stringify(opts)}|${JSON.stringify(design)}` : "";
   const [state, setState] = useState<SimState<T>>({ data: null, loading: false, error: null });
   const fetchRef = useRef(fetcher);
   fetchRef.current = fetcher;

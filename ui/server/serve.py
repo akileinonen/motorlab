@@ -16,11 +16,9 @@ Standard library only; binds to localhost by default.
 from __future__ import annotations
 
 import argparse
-import inspect
 import json
 import mimetypes
 import sys
-import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,26 +33,7 @@ STATIC = HERE / "static"
 MAX_BODY = 2_000_000
 
 
-def call_route(name: str, body: dict) -> dict:
-    """Dispatch one API call; always returns the response envelope."""
-    try:
-        if name == "catalog":
-            return {"ok": True, "data": api.catalog()}
-        fn = api.ROUTES.get(name)
-        if fn is None:
-            return {"ok": False, "error": {"type": "not_found", "message": f"unknown route '{name}'"}}
-        if not isinstance(body, dict):
-            raise api.DesignError("request body must be a JSON object")
-        params = inspect.signature(fn).parameters
-        unknown = set(body) - set(params)
-        if unknown:
-            raise api.DesignError(f"unknown options for {name}: {sorted(unknown)}")
-        return {"ok": True, "data": fn(**body)}
-    except api.DesignError as e:
-        return {"ok": False, "error": {"type": "design", "message": str(e)}}
-    except Exception as e:  # noqa: BLE001 - report every failure to the UI
-        traceback.print_exc()
-        return {"ok": False, "error": {"type": "internal", "message": f"{type(e).__name__}: {e}"}}
+call_route = api.call_route
 
 
 class Handler(BaseHTTPRequestHandler):

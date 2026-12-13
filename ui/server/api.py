@@ -20,6 +20,8 @@ Design document (SI units, exactly the core's dataclass fields)::
 from __future__ import annotations
 
 from dataclasses import asdict
+import inspect
+import traceback
 from math import pi, sqrt
 import math
 
@@ -97,7 +99,7 @@ def _presets() -> list[dict]:
                   rotor_yoke=0.006, slot_opening=0.0025, rotor_type="inner"),
              dict(turns_per_coil=18, wire_diameter=0.0008),
              drive=dict(v_dc=48.0, i_max=30.0))},
-        {"name": "24s4p distributed (90 mm)", "description": "Lap-wound distributed winding, coil span 5",
+        {"name": "24s4p distributed (90 mm)", "description": "Lap-wound distributed winding, 2 slots per pole per phase",
          "design": _design(
              dict(slots=24, poles=4, stator_gap_radius=0.025, airgap=0.0008, magnet_thickness=0.004,
                   stack_length=0.050, tooth_width=0.0032, slot_depth=0.011, stator_yoke=0.009,
@@ -159,11 +161,20 @@ def catalog() -> dict:
 def connection_plan(machine: SPMMachine) -> dict:
     """Which coil goes where, in which sense, and how the coils join up.
 
-    Conventions (same as ``motorlab.winding.layout``): slot ``s`` is centred at
-    mechanical angle ``360*s/Qs`` degrees, tooth ``s`` sits between slot ``s``
-    and ``s+1``, and a coil with sign +1 carries positive phase current
-    counter-clockwise when you look at it from the air gap (i.e. looking at the
-    tooth tip along the radius).  All coils have the same number of turns.
+    Conventions: slot ``s`` (0-based here, shown 1-based in the UI) is centred
+    at mechanical angle ``360*s/Qs`` degrees, counted counter-clockwise when the
+    stator is viewed from the lead end; tooth ``s`` sits between slot ``s`` and
+    ``s+1``.  As in the core's layout string (upper case = into the page), a
+    coil with sign +1 carries positive phase current INTO the page (away from
+    the lead end) in ``slot_in`` and back out in ``slot_out``.
+
+    ``direction`` is the resulting winding sense seen from the air gap, looking
+    along the radius at the tooth tip.  Geometrically that view depends on the
+    rotor type: for an outer rotor (gap outside the stator) a +1 coil is
+    counter-clockwise, for an inner rotor (gap in the bore) the same coil is
+    seen from the other side and is clockwise.  Only the *relative* sense of
+    the coils matters electrically: reversing every coil of a machine just
+    swaps the start and finish of each phase.  All coils have the same turns.
 
     Parallel paths are formed exactly like the core's
     ``Winding.valid_parallel_paths`` check: coils of a phase are sorted by the
@@ -172,6 +183,7 @@ def connection_plan(machine: SPMMachine) -> dict:
     """
     w, ws = machine.winding, machine.wspec
     a = ws.parallel_paths
+    outer = machine.geom.rotor_type == "outer"
     phases = []
     for ph in range(3):
         idx = [i for i, c in enumerate(w.coils) if c.phase == ph]
@@ -189,7 +201,7 @@ def connection_plan(machine: SPMMachine) -> dict:
                     "tooth": c.slot_in if w.is_concentrated else None,
                     "slot_in": c.slot_in, "slot_out": c.slot_out,
                     "sign": c.sign,
-                    "direction": "CCW" if c.sign > 0 else "CW",
+                    "direction": "CCW" if (c.sign > 0) == outer else "CW",
                     "turns": ws.turns_per_coil,
                     "order": n + 1,
                 })
@@ -211,7 +223,8 @@ def connection_plan(machine: SPMMachine) -> dict:
         "wire_length_per_coil_m": wire_per_coil,
         "wire_length_per_phase_m": wire_per_coil * w.coils_per_phase * ws.strands,
         "wire_length_total_m": wire_per_coil * len(w.coils) * ws.strands,
-        "direction_convention": "CCW/CW as seen from the air gap, looking at the tooth tip",
+        "direction_convention": "CCW/CW as seen from the air gap, looking along the radius at the tooth tip; "
+                                "slots numbered counter-clockwise seen from the lead end",
         "phases": phases,
     }
 
@@ -233,7 +246,7 @@ def _warnings(machine: SPMMachine, iron: dict, wd: dict) -> list[dict]:
                            ("B_rotor_yoke", "Rotor yoke", 1.8)):
         if iron[key] > lim:
             add("warning", "saturation",
-                f"{name} flux density {iron[key]:.2f} T is above {lim} T (linear estimate): iron saturates.")
+                f"{name} flux density {iron[key]:.2f} T is above {lim} T: the iron is saturating.")
     if wd["unbalanced_magnetic_pull"]:
         add("warning", "ump", "gcd(slots, poles) = 1: unbalanced magnetic pull (noise, bearing load).")
     kw = wd["winding_factor_fundamental"]
@@ -454,3 +467,26 @@ ROUTES = {
     "efficiency_map": efficiency_map,
     "combos": combos,
 }
+
+
+def call_route(name: str, body: dict) -> dict:
+    """Dispatch one API call; always returns the response envelope
+    ``{"ok": true, "data": ...}`` or ``{"ok": false, "error": {"type", "message"}}``."""
+    try:
+        if name == "catalog":
+            return {"ok": True, "data": catalog()}
+        fn = ROUTES.get(name)
+        if fn is None:
+            return {"ok": False, "error": {"type": "not_found", "message": f"unknown route '{name}'"}}
+        if not isinstance(body, dict):
+            raise DesignError("request body must be a JSON object")
+        params = inspect.signature(fn).parameters
+        unknown = set(body) - set(params)
+        if unknown:
+            raise DesignError(f"unknown options for {name}: {sorted(unknown)}")
+        return {"ok": True, "data": fn(**body)}
+    except DesignError as e:
+        return {"ok": False, "error": {"type": "design", "message": str(e)}}
+    except Exception as e:  # noqa: BLE001 - report every failure to the UI
+        traceback.print_exc()
+        return {"ok": False, "error": {"type": "internal", "message": f"{type(e).__name__}: {e}"}}

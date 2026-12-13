@@ -52,7 +52,8 @@ def test_plan_covers_every_coil_once(design):
                 c = coils[st["coil"]]
                 assert c["phase"] == ph["phase"]
                 assert (c["slot_in"], c["slot_out"], c["sign"]) == (st["slot_in"], st["slot_out"], st["sign"])
-                assert st["direction"] == ("CCW" if st["sign"] > 0 else "CW")
+                outer = design["geometry"]["rotor_type"] == "outer"
+                assert st["direction"] == ("CCW" if (st["sign"] > 0) == outer else "CW")
                 seen.append(st["coil"])
     assert sorted(seen) == list(range(len(coils)))
 
@@ -163,3 +164,21 @@ def test_http_round_trip():
         assert ev["ok"] and ev["data"]["parameters"]["kv_rpm_per_V"] > 0
     finally:
         srv.shutdown()
+
+
+@pytest.mark.parametrize("design", DESIGNS, ids=IDS)
+def test_plan_matches_core_winding_plan(design):
+    """Same coils, same order and same relative winding senses as the core's own plan."""
+    from motorlab.pmsm.spec import winding_plan
+    m, _, _ = api.build(design)
+    core = winding_plan(m)
+    mine = api.connection_plan(m)
+    for ph in mine["phases"]:
+        cpaths = core["phases"][ph["phase"]]["paths"]
+        assert len(cpaths) == len(ph["paths"])
+        for cp, mp in zip(cpaths, ph["paths"]):
+            assert [(c["slot_go"] - 1, c["slot_return"] - 1) for c in cp] == \
+                   [(c["slot_in"], c["slot_out"]) for c in mp["coils"]]
+            # the absolute sense is a per-machine viewing convention; the pattern must agree
+            same = [c["direction"] == s["direction"] for c, s in zip(cp, mp["coils"])]
+            assert all(same) or not any(same)

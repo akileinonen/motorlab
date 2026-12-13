@@ -1,6 +1,7 @@
 import type {
   Catalog, ComboRow, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
 } from "./types";
+import { isPreview, previewCall } from "./preview";
 
 export class ApiError extends Error {
   constructor(public kind: string, message: string) {
@@ -8,7 +9,9 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export interface Envelope<T> { ok: boolean; data?: T; error?: { type: string; message: string } }
+
+async function httpCall<T>(route: string, body: unknown, signal?: AbortSignal): Promise<Envelope<T>> {
   let res: Response;
   try {
     res = await fetch(`api/${route}`, body === undefined
@@ -18,12 +21,18 @@ async function call<T>(route: string, body?: unknown, signal?: AbortSignal): Pro
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError("network", "Cannot reach the motorlab server. Start it with: python ui/server/serve.py");
   }
-  let json: { ok: boolean; data?: T; error?: { type: string; message: string } };
   try {
-    json = await res.json();
+    return (await res.json()) as Envelope<T>;
   } catch {
     throw new ApiError("network", `Server returned an unreadable response (HTTP ${res.status}).`);
   }
+}
+
+async function call<T>(route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const json = isPreview()
+    ? await previewCall<T>(route, (body ?? {}) as Record<string, unknown>)
+    : await httpCall<T>(route, body, signal);
+  if (signal?.aborted) throw new DOMException("aborted", "AbortError");
   if (!json.ok) throw new ApiError(json.error?.type ?? "internal", json.error?.message ?? "unknown error");
   return json.data as T;
 }

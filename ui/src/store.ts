@@ -3,6 +3,7 @@
 // good evaluation so the views never go blank while a value is being typed.
 import { create } from "zustand";
 import { api, ApiError } from "./api";
+import { onPreviewChange, previewMode, type PreviewMode } from "./preview";
 import type { Catalog, Design, Drive, Evaluation, Geometry, PhaseName, Thermal, WindingSpec } from "./types";
 
 export type Selection =
@@ -51,6 +52,10 @@ interface State {
   theme: "dark" | "light";
   past: Design[];
   future: Design[];
+  /** Web preview only: where the numbers come from (see preview.ts). */
+  previewMode: PreviewMode;
+  /** Bumped when the backend changes, so cached results are fetched again. */
+  backendEpoch: number;
 
   init(): Promise<void>;
   setDesign(d: Design, opts?: { history?: boolean }): void;
@@ -147,9 +152,14 @@ export const useStore = create<State>((set, get) => {
     catalog: null, serverError: null, design: null, evaluation: null, evalStatus: "idle",
     evalError: null, stale: false, view: defaultView, selection: null, hover: null, tab: "summary",
     theme: (typeof localStorage !== "undefined" && (localStorage.getItem(LS_THEME) as "dark" | "light")) || "dark",
-    past: [], future: [],
+    past: [], future: [], previewMode: previewMode(), backendEpoch: 0,
 
     async init() {
+      onPreviewChange(() => {
+        const was = get().previewMode;
+        set({ previewMode: previewMode() });
+        if (previewMode() === "live" && was !== "live") { set({ backendEpoch: get().backendEpoch + 1 }); schedule(0); }
+      });
       try {
         const catalog = await api.catalog();
         const saved = loadSaved();

@@ -6,6 +6,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   base: "./",
-  build: { outDir: "server/static", emptyOutDir: true, chunkSizeWarningLimit: 1500 },
+  build: { outDir: "server/static", emptyOutDir: true, chunkSizeWarningLimit: 1500,
+    // stable file names: the bundle is committed so the UI runs without Node
+    rollupOptions: { output: { entryFileNames: "assets/app.js", assetFileNames: "assets/app[extname]" } } },
   server: { proxy: { "/api": "http://127.0.0.1:8765" } },
 });

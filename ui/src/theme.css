@@ -43,11 +43,14 @@ body { background: var(--bg); color: var(--text-primary); font: 13px/1.45 var(--
 button, input, select { font: inherit; color: inherit; }
 h1, h2, h3, h4 { margin: 0; font-weight: 600; }
 
-.app { display: grid; grid-template-rows: 44px 1fr; height: 100%; }
-.topbar { display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+.app { display: flex; flex-direction: column; height: 100%; }
+.preview-banner { padding: 5px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); color: var(--text-secondary); font-size: 12.5px; }
+.preview-banner[data-mode="live"] { color: var(--text-primary); }
+.preview-banner:empty { display: none; }
+.topbar { height: 44px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
 .topbar .brand { font-weight: 700; letter-spacing: 0.02em; margin-right: 8px; }
 .topbar .spacer { flex: 1; }
-.main { display: grid; min-height: 0; }
+.main { display: grid; min-height: 0; flex: 1; }
 .pane { min-width: 0; min-height: 0; background: var(--surface-1); overflow: hidden; display: flex; flex-direction: column; }
 .pane + .pane, .splitter + .pane { border-left: 1px solid var(--border); }
 .pane-scroll { overflow: auto; flex: 1; min-height: 0; }

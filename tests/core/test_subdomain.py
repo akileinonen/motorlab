@@ -6,7 +6,7 @@ import pytest
 
 from motorlab.pmsm.subdomain import SubdomainModel
 from motorlab.pmsm.field import slotless_field
-from conftest import make_machine
+from core_helpers import make_machine
 
 KW = [dict(rotor="inner"), dict(rotor="outer", poles=14),
       dict(rotor="inner", magnetization="parallel"),

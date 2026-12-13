@@ -11,7 +11,7 @@ import { defaultOperatingPoint, useResults } from "./resultsStore";
 import type { OperatingPoint } from "../types";
 
 const LOSS_NAMES: [keyof OperatingPoint["losses_W"], string][] = [
-  ["copper_dc", "Copper, DC resistance"], ["copper_ac", "Copper, AC (proximity)"], ["iron", "Iron"], ["magnet", "Magnet eddy currents"], ["mechanical", "Bearings and windage"],
+  ["copper_dc", "Copper, DC resistance"], ["copper_ac", "Copper, AC (proximity)"], ["iron", "Iron"], ["magnet", "Magnet eddy currents"], ["rotor_iron", "Rotor back iron"], ["mechanical", "Bearings and windage"],
 ];
 const LIMIT_WORDS: Record<string, string> = { voltage: "the supply voltage is too low for this speed and torque", current: "it needs more current than the drive allows" };
 

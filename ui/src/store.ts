@@ -126,6 +126,7 @@ export function completeDesign(d: Partial<Design>, base: Design): Design {
     rotor_steel: str(d.rotor_steel, base.rotor_steel),
     drive: known(base.drive, d.drive),
     thermal: known(base.thermal, d.thermal),
+    ...(d.rotor && typeof d.rotor === "object" ? { rotor: d.rotor } : {}),
   };
 }
 

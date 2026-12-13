@@ -125,7 +125,7 @@ def test_bad_designs_are_reported_not_raised():
     d = copy.deepcopy(DESIGNS[0])
     d["geometry"]["tooth_width"] = 1.0
     r = serve.call_route("evaluate", {"design": d})
-    assert r["ok"] is False and r["error"]["type"] == "design" and "teeth" in r["error"]["message"]
+    assert r["ok"] is False and r["error"]["type"] == "design" and "teeth" in r["error"]["message"].lower()
     d = copy.deepcopy(DESIGNS[0])
     d["geometry"]["poles"] = 12              # 12s/12p cannot be wound 3-phase
     assert serve.call_route("evaluate", {"design": d})["error"]["type"] == "design"

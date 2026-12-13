@@ -52,9 +52,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, allow_nan=False).encode(), "application/json")
 
     def do_GET(self):  # noqa: N802
-        path = self.path.split("?", 1)[0]
+        path, _, query = self.path.partition("?")
         if path.startswith("/api/build/"):
-            self._download(path[len("/api/build/"):])
+            name = urllib.parse.parse_qs(query).get("name", ["motor-build.zip"])[0]
+            self._download(path[len("/api/build/"):], name)
             return
         if path.startswith("/api/"):
             self._json(call_route(path[5:].strip("/"), {}))
@@ -70,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         self._send(200, target.read_bytes(), ctype)
 
-    def _download(self, rest: str):
+    def _download(self, rest: str, zip_name: str = "motor-build.zip"):
         """/api/build/<token>.zip or /api/build/<token>/<file> from the build cache."""
         rest = urllib.parse.unquote(rest)
         if rest.endswith(".zip") and "/" not in rest:
@@ -78,7 +79,8 @@ class Handler(BaseHTTPRequestHandler):
             if data is not None:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", 'attachment; filename="motor-build.zip"')
+                safe = "".join(c for c in zip_name if c.isalnum() or c in "-_.") or "motor-build.zip"
+                self.send_header("Content-Disposition", f'attachment; filename="{safe}"')
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)

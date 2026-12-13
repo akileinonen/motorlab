@@ -69,6 +69,8 @@ export interface Design {
   rotor_steel: string;
   drive: Drive;
   thermal: Thermal;
+  /** Optional rotor construction (affects rotor eddy losses); passed through to the core untouched. */
+  rotor?: { back_iron?: "solid" | "laminated"; magnet_segments_circumferential?: number; magnet_segments_axial?: number; [k: string]: unknown };
 }
 
 export interface Radii {
@@ -263,6 +265,7 @@ export interface Losses {
   copper_ac: number;
   iron: number;
   magnet: number;
+  rotor_iron: number;
   mechanical: number;
   total: number;
 }

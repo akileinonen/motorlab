@@ -381,6 +381,43 @@ for (let i = 0; i < 14; i++) {
 const noRing = [...seen].filter((s) => s.endsWith("|none"));
 check("keyboard: Tab reaches the controls and each shows a focus ring", seen.size >= 10 && noRing.length === 0, noRing.join(", "));
 
+// ---- FEM flux lines and build files (live server only) ----------------------
+if (!DEMO) {
+  await page.selectOption(tid("preset"), { index: 2 }); // 9s6p: fast FEM
+  await page.waitForFunction(() => window.__motorlabViewport?.slotCount === 9 && /up to date/.test(document.querySelector('[data-testid="eval-status"]')?.textContent ?? ""), null, { timeout: 15000 });
+  await page.click(tid("tab-fem"));
+  await page.waitForSelector(`${tid("chart-fem-map")} canvas`, { timeout: 30000 });
+  await page.waitForFunction(() => /\d/.test(document.querySelector('[data-testid="stat-fem-torque"]')?.textContent ?? ""), null, { timeout: 30000 });
+  const kt = await page.evaluate(async () => {
+    const d = JSON.parse(localStorage.getItem("motorlab.design.v1"));
+    const r = await (await fetch("api/evaluate", { method: "POST", body: JSON.stringify({ design: d }) })).json();
+    return r.data.parameters.kt_Nm_per_Apeak * d.drive.i_max;
+  });
+  const femT = await page.evaluate(async () => {
+    const d = JSON.parse(localStorage.getItem("motorlab.design.v1"));
+    const r = await (await fetch("api/fem_field", { method: "POST", body: JSON.stringify({ design: d, mode: "load", n: 96 }) })).json();
+    return r.data.torque_Nm;
+  });
+  check("FEM load torque is within 15 % of Kt x I", Math.abs(femT / kt - 1) < 0.15, `${femT.toFixed(3)} vs ${kt.toFixed(3)} N·m`);
+  await page.click(tid("fem-compute"));
+  await page.waitForSelector(tid("chart-fem-torque"), { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  await shot("08-fem");
+  check("FEM animation computed with a torque curve", (await count(tid("chart-fem-torque"))) === 1);
+
+  await page.click(tid("tab-build"));
+  await page.waitForSelector(`${tid("build-winding-svg")} svg`, { timeout: 20000 });
+  await page.click(tid("build-generate"));
+  await page.waitForSelector(tid("build-zip"), { timeout: 20000 });
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click(tid("build-zip"))]);
+  const zipPath = await dl.path();
+  const { statSync } = await import("node:fs");
+  check("build package downloads as a named zip", /motor-9s6p-build\.zip/.test(dl.suggestedFilename()) && statSync(zipPath).size > 20000, `${dl.suggestedFilename()} ${statSync(zipPath).size} bytes`);
+  check("build tab lists the stator DXF", (await count(tid("build-file-cad-stator_lamination.dxf"))) === 1);
+  await shot("09-build");
+  check("no bad text in FEM/build tabs", !/NaN|undefined|\[object Object\]/.test(await page.textContent(tid("results-pane"))));
+}
+
 check("no console errors", errors.length === 0, errors.slice(0, 5).join(" | "));
 await browser.close();
 console.log(`${failed ? `${failed} check(s) FAILED` : "all checks passed"} in ${Math.round((Date.now() - T0) / 1000)} s`);

@@ -146,9 +146,26 @@ def build(design: dict):
     except DesignError:
         raise
     except (ValueError, KeyError, TypeError) as e:     # GeometryError, WindingError, bad fields
-        msg = e.args[0] if e.args else str(e)
-        raise DesignError(str(msg)) from e
+        msg = str(e.args[0] if e.args else e).strip()
+        if isinstance(e, KeyError):
+            msg = f"missing field '{msg}'"
+        msg = msg[:1].upper() + msg[1:]
+        raise DesignError(msg if msg.endswith((".", "!", "?")) else msg + ".") from e
     return machine, drive, thermal
+
+
+def _rotor(design: dict):
+    """Rotor construction (optional "rotor" section of the design); affects rotor losses."""
+    from motorlab.pmsm.performance import RotorConstruction
+    try:
+        return RotorConstruction.from_dict(design.get("rotor") or {})
+    except (ValueError, TypeError) as e:
+        raise DesignError(f"Rotor section: {e}.") from e
+
+
+def _performance(design: dict):
+    machine, drive, thermal = build(design)
+    return machine, drive, thermal, Performance(machine, drive, thermal, _rotor(design))
 
 
 # ---------------------------------------------------------------------------
@@ -247,9 +264,9 @@ def _warnings(machine: SPMMachine, iron: dict, wd: dict) -> list[dict]:
         out.append({"level": level, "code": code, "message": message})
     fill = machine.insulated_fill
     if fill > 0.75:
-        add("error", "fill", f"Slot fill {fill:.0%} of the lined slot: the wire will not fit.")
+        add("error", "fill", f"Slot fill {100 * fill:.0f} % of the lined slot: the wire will not fit.")
     elif fill > 0.60:
-        add("warning", "fill", f"Slot fill {fill:.0%} is above the ~60 % that is practical by hand.")
+        add("warning", "fill", f"Slot fill {100 * fill:.0f} % is above the ~60 % that is practical by hand.")
     for key, name, lim in (("B_tooth", "Tooth", 1.8), ("B_stator_yoke", "Stator yoke", 1.6),
                            ("B_rotor_yoke", "Rotor yoke", 1.8)):
         if iron[key] > lim:
@@ -269,6 +286,7 @@ def _warnings(machine: SPMMachine, iron: dict, wd: dict) -> list[dict]:
 
 def evaluate(design: dict, T_winding: float = 20.0, T_magnet: float = 20.0) -> dict:
     machine, drive, thermal = build(design)
+    rotor = _rotor(design)
     g = machine.geom
     wd = machine.winding.to_dict()
     iron = machine.iron_flux_densities(T_magnet)
@@ -283,6 +301,7 @@ def evaluate(design: dict, T_winding: float = 20.0, T_magnet: float = 20.0) -> d
             "magnet": machine.magnet.name, "steel": machine.steel.name,
             "rotor_steel": machine.rotor_steel.name,
             "drive": asdict(drive), "thermal": asdict(thermal),
+            **({"rotor": design["rotor"]} if design.get("rotor") else {}),
         },
         "radii": radii,
         "geometry_derived": g.derived(),
@@ -300,7 +319,7 @@ def evaluate(design: dict, T_winding: float = 20.0, T_magnet: float = 20.0) -> d
         "iron": iron,
         "cogging_peak_Nm": machine.cogging_peak(T_magnet),
         "drive": {"v_max_phase_peak_V": drive.v_max,
-                  "no_load_speed_rpm": Performance(machine, drive, thermal).no_load_speed(T_magnet)},
+                  "no_load_speed_rpm": Performance(machine, drive, thermal, rotor).no_load_speed(T_magnet)},
         "warnings": _warnings(machine, iron, wd),
     })
 
@@ -430,8 +449,7 @@ def field(design: dict, rotor_angle_deg: float = 0.0, T_magnet: float = 20.0,
 def operating_point(design: dict, speed_rpm: float, torque_Nm: float | None = None,
                     i_q: float | None = None, i_d: float | None = None,
                     thermal: bool = True) -> dict:
-    machine, drive, th = build(design)
-    perf = Performance(machine, drive, th)
+    machine, drive, th, perf = _performance(design)
     if torque_Nm is None and i_q is None:
         i_q = drive.i_max
     res = perf.solve(float(speed_rpm), torque=torque_Nm, i_q=i_q, i_d=i_d, thermal=bool(thermal))
@@ -445,8 +463,7 @@ def operating_point(design: dict, speed_rpm: float, torque_Nm: float | None = No
 
 def efficiency_map(design: dict, n_speed: int = 25, n_torque: int = 25,
                    max_speed_rpm: float | None = None) -> dict:
-    machine, drive, th = build(design)
-    perf = Performance(machine, drive, th)
+    machine, drive, th, perf = _performance(design)
     n_speed = int(min(max(n_speed, 5), 60))
     n_torque = int(min(max(n_torque, 5), 60))
     res = perf.efficiency_map(n_speed, n_torque, max_speed_rpm)
@@ -628,8 +645,8 @@ def build_files(design: dict, naming: str = "ABC") -> dict:
         files.append({"path": rel, "description": described.get(rel, ""), "bytes": f.stat().st_size,
                       "url": f"api/build/{token}/{rel}"})
     g = design["geometry"]
-    return {"token": token, "files": files, "zip_url": f"api/build/{token}.zip",
-            "zip_name": f"motor-{g['slots']}s{g['poles']}p-build.zip"}
+    name = f"motor-{g['slots']}s{g['poles']}p-build.zip"
+    return {"token": token, "files": files, "zip_url": f"api/build/{token}.zip?name={name}", "zip_name": name}
 
 
 def build_file_path(token: str, rel: str) -> Path | None:

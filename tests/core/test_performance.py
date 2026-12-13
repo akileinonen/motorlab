@@ -150,8 +150,13 @@ def test_materials_basics():
 
 def test_magnet_loss_estimate_trends(perf):
     L = perf.losses
-    assert L.magnet(2000, 10) == pytest.approx(4 * L.magnet(1000, 10))
-    assert L.magnet(1000, 20) == pytest.approx(4 * L.magnet(1000, 10))
+    b1, b2, b3 = (L.magnet_breakdown(*a) for a in ((1000, 10), (2000, 10), (1000, 20)))
+    # resistance-limited regime: both parts ~ speed^2 (skin factor slightly below 1)
+    assert b2["total"] == pytest.approx(4 * b1["total"], rel=0.02)
+    assert b2["total"] <= 4 * b1["total"]
+    # armature part ~ I^2 exactly; slot ripple is a no-load loss, independent of current
+    assert b3["armature_harmonics"] == pytest.approx(4 * b1["armature_harmonics"], rel=1e-9)
+    assert b3["slot_ripple"] == pytest.approx(b1["slot_ripple"], rel=1e-9)
     # distributed integer-slot winding has far weaker asynchronous harmonics than 12s/10p
     m = make_machine(slots=36, poles=6, tooth_width=0.002, coil_span=5, slot_opening=0.001)
     scale = (m.kt_per_amp_peak() / perf.m.kt_per_amp_peak())

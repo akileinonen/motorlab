@@ -87,6 +87,14 @@ def main(argv=None) -> int:
     p.add_argument("--values", required=True, help="comma separated")
     p.add_argument("--metrics", help="comma separated metric keys (default: all)")
 
+    p = design_cmd("fem")
+    p.add_argument("--current", type=float, default=0.0, help="peak line current [A]")
+    p.add_argument("--gamma", type=float, default=0.0, help="current advance angle [deg]")
+    p.add_argument("--speed", type=float, help="rpm, adds iron loss")
+    p.add_argument("--refine", type=float, default=1.0, help="mesh refinement factor")
+    p.add_argument("--points", type=int, default=72)
+    p.add_argument("--waveforms", action="store_true")
+
     p = sub.add_parser("winding")
     p.add_argument("slots", type=int)
     p.add_argument("poles", type=int)
@@ -122,6 +130,13 @@ def _run(args) -> int:
         _out(D.example_design(args.kind))
     elif c == "evaluate":
         _out(D.evaluate(_load(args), detail=args.detail))
+    elif c == "fem":
+        from .fem import MotorFEM
+        from .fem.mesh import MeshParams
+        machine, _, _ = D.load_design(_load(args))
+        _out(MotorFEM(machine, mesh=MeshParams(refine=args.refine)).report(
+            i_peak=args.current, gamma_deg=args.gamma, speed_rpm=args.speed,
+            n_points=args.points, waveforms=args.waveforms))
     elif c == "plan":
         from .pmsm.spec import winding_plan
         machine, _, _ = D.load_design(_load(args))
@@ -174,7 +189,7 @@ def _run(args) -> int:
     elif c == "schema":
         from .pmsm.geometry import SPMGeometry
         from .pmsm.machine import WindingSpec
-        from .pmsm.performance import Drive, Thermal
+        from .pmsm.performance import Drive, RotorConstruction, Thermal
 
         def fl(cls):
             return {f.name: str(f.type) for f in fields(cls)}
@@ -184,6 +199,7 @@ def _run(args) -> int:
               "design": {"machine_type": "str", "geometry": fl(SPMGeometry), "winding": fl(WindingSpec),
                          "magnet": "name or dict", "steel": "name or dict", "rotor_steel": "name or dict",
                          "drive": fl(Drive), "thermal": fl(Thermal),
+                         "rotor": fl(RotorConstruction),
                          "operating": {"speed_rpm": "float", "torque_Nm": "float (or i_q_A, i_d_A)"}},
               "metrics": sorted(k for k in ex if k not in ("warnings",)),
               "materials": {k: sorted(v) for k, v in material_catalog().items()}})

@@ -9,6 +9,8 @@ Design file (JSON, SI units)::
       "magnet": "N42", "steel": "M270-35A", "rotor_steel": "MildSteel",
       "drive":   { "v_dc": 24, "i_max": 20, "control": "sine" },
       "thermal": { "ambient": 25, "h_conv": 15, "T_winding_max": 120 },
+      "rotor":   { "back_iron": "solid", "magnet_segments_circumferential": 1,
+                   "magnet_segments_axial": 1 },                    (optional)
       "operating": { "speed_rpm": 1000, "torque_Nm": 0.5 }      (optional)
     }
 
@@ -27,7 +29,7 @@ import numpy as np
 
 from .pmsm.geometry import SPMGeometry, GeometryError
 from .pmsm.machine import SPMMachine, WindingSpec
-from .pmsm.performance import Performance, Drive, Thermal
+from .pmsm.performance import Performance, Drive, Thermal, RotorConstruction
 from .winding.layout import WindingError
 
 SCHEMA_VERSION = 1
@@ -62,7 +64,11 @@ def _load_spm(d: dict):
 
 def _evaluate_spm(d: dict, detail: bool = False) -> dict:
     machine, drive, thermal = _load_spm(d)
-    perf = Performance(machine, drive, thermal)
+    try:
+        rotor = RotorConstruction.from_dict(d.get("rotor", {}))
+    except (ValueError, TypeError) as e:
+        raise DesignError(f"{type(e).__name__}: {e}") from e
+    perf = Performance(machine, drive, thermal, rotor)
     g, w = machine.geom, machine.wspec
     amb = thermal.ambient
     out: dict = {"machine_type": "spm", "schema_version": SCHEMA_VERSION}

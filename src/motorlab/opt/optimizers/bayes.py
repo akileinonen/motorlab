@@ -428,6 +428,8 @@ def bayes(problem, budget: int, seed: int = 0, callback=None, n_init: int | None
     msg = "budget exhausted"
     n_space = max(min(int(n_init), budget - len(init_pts)), 0)
     U0 = init_pts + list(space.snap(sample_unit(n_space, d, rng, init_method)))
+    if len(U0) > 1:
+        problem.prefetch(np.array(U0[: max(budget - used(), 0)]))
     for u in U0:
         if used() >= budget or state["stop"]:
             break
@@ -539,6 +541,8 @@ def bayes(problem, budget: int, seed: int = 0, callback=None, n_init: int | None
             msg = "design space exhausted"
             trace.append(info)
             break
+        if len(batch) > 1:
+            problem.prefetch(np.array(batch[: max(budget - used(), 0)]))
         for u in batch:
             if used() >= budget or not evaluate(u):
                 break

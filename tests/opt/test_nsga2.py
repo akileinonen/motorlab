@@ -298,7 +298,7 @@ def test_returned_pareto_set_is_feasible_and_non_dominated(name):
     r = run(p, "nsga2", 1500, seed=4)
     par = r.pareto
     assert len(par) > 50
-    assert all(e.feasible and not e.failed and e.cv == 0.0 and np.all(e.g <= 0) for e in par)
+    assert all(e.feasible and not e.failed and e.cv <= 1e-8 and np.all(e.g <= 1e-9) for e in par)
     F = np.array([e.f for e in par])
     assert pareto_mask(F).all()
     assert np.allclose(np.sort(F, axis=0), np.sort(front_of(r), axis=0))

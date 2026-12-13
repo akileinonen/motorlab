@@ -371,7 +371,10 @@ def nsga2(problem, budget: int, seed: int = 0, callback=None, pop_size: int | No
             members.append(evaluate(us, k))
     opts["n_initial"] = len(members)
     n_fill = max(pop_size - len(members), 0)
-    for u in sample_unit(n_fill, d, rng, init_method):
+    U0 = sample_unit(n_fill, d, rng, init_method)
+    if len(U0) > 1:
+        problem.prefetch(U0[: max(remaining(), 0)])
+    for u in U0:
         if not can_go():
             break
         us = space.snap(u)
@@ -455,18 +458,28 @@ def nsga2(problem, budget: int, seed: int = 0, callback=None, pop_size: int | No
             for i, j in zip(*np.nonzero(stuck)):
                 if n_bins[j] > 1:
                     C[i, j] = _neighbour_step(C[i, j], int(n_bins[j]), rng)
-        offspring = []
+        # choose the new designs first (this needs no model results), so that their
+        # models can be computed in parallel before the evaluations are logged in order
+        batch, pending = [], set()
         for c in C[:n_off]:
-            if not can_go():
+            if len(batch) >= remaining():
                 break
             k = _key(c)
             attempts = 0
-            while k in seen and attempts < 12:
+            while (k in seen or k in pending) and attempts < 12:
                 attempts += 1
                 c = space.snap(force_mutation(c))
                 k = _key(c)
-            if k in seen:
+            if k in seen or k in pending:
                 continue                     # no new design found: do not waste budget
+            pending.add(k)
+            batch.append((c, k))
+        if len(batch) > 1:
+            problem.prefetch(np.array([c for c, _ in batch]))
+        offspring = []
+        for c, k in batch:
+            if not can_go():
+                break
             offspring.append(evaluate(c, k))
         if not offspring and not state["stop"]:
             # Variation only reproduced known designs (typical of a nearly enumerated

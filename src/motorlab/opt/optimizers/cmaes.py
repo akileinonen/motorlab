@@ -152,6 +152,13 @@ class _Run:
     def remaining(self) -> int:
         return self.budget - self.used
 
+    def prefetch(self, U) -> None:
+        """Let the problem compute the unseen designs of a batch in parallel (no effect on results)."""
+        if self.problem.workers > 1:
+            new = [u for u in U if self.problem.key(u) not in self.seen][: max(self.remaining, 0)]
+            if len(new) > 1:
+                self.problem.prefetch(np.array(new))
+
     def __call__(self, u) -> Evaluation:
         k = tuple(np.round(self.problem.space.snap(u), 12).tolist())
         ev = self.seen.get(k)
@@ -289,6 +296,7 @@ def _single_run(run: _Run, rng, m0, sigma0: float, lam: int, active: bool, bound
         Xrep = np.clip(X, 0.0, 1.0)
         dist = np.mean(((X - Xrep) / std) ** 2, axis=1)      # squared, in standard deviations
         n_before = len(run.evals)
+        run.prefetch(Xrep)
         evs = [run(x) for x in Xrep]
         # ---- rank by feasibility rules with boundary penalty ----------------------------------
         fe = np.array([e.f[0] for e in evs if e.feasible])

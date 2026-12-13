@@ -137,3 +137,20 @@ def test_random_search_baseline():
     assert r.n_evals == 100 and r.best.f[0] < 2.0 and r.summary()["best"]["feasible"]
     r2 = run(B.branin(), "random", 100, seed=3)
     assert r2.best.design == r.best.design
+
+
+@pytest.mark.parametrize("algo,budget,opts", [
+    ("random", 40, {}), ("nsga2", 120, {"pop_size": 20}), ("de", 120, {}), ("cmaes", 120, {}),
+    ("bayes", 20, {"n_init": 8, "batch_size": 4}),
+])
+def test_parallel_evaluation_reproduces_the_serial_run(algo, budget, opts):
+    """prefetch() only changes where models are computed, never the trajectory."""
+    from motorlab.opt import parallel
+    serial = run(B.rosenbrock_disk(), algo, budget, seed=5, **opts)
+    p = B.rosenbrock_disk()
+    p.workers = 3
+    par = run(p, algo, budget, seed=5, **opts)
+    parallel.close(p)
+    assert par.n_calls <= budget and par.n_evals == serial.n_evals
+    assert all(np.array_equal(a.u, b.u) and np.array_equal(a.f, b.f)
+               for a, b in zip(serial.evaluations, par.evaluations))

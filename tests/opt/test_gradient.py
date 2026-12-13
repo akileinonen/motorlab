@@ -186,7 +186,7 @@ def test_g06_converges_to_the_vertex_with_both_constraints_active_and_kkt_holds(
         p = B.g06()
         res = gradient(p, 400, seed=seed)
         b = res.best
-        assert b.feasible and np.all(b.g <= 0) and np.all(b.g > -1e-8)        # active, strictly feasible
+        assert b.feasible and np.all(b.g <= 1e-9) and np.all(b.g > -1e-8)        # active, strictly feasible
         assert abs(b.f[0] - p.f_opt) < 1e-6 * abs(p.f_opt)                    # measured: 3e-8
         assert np.allclose([b.design["x1"], b.design["x2"]], p.x_opt[0], atol=1e-5)
         assert res.n_calls < 250 and all(t["feasible"] for t in res.trace)   # every start gets there

@@ -7,7 +7,8 @@ Conventions used by every optimizer
 * Constraints are normalised to ``g <= 0``:
   ``g = (value - limit) / scale`` for "<=" and ``(limit - value) / scale``
   for ">=".  The total violation is ``cv = sum(max(g, 0))``; a design is
-  feasible when every ``g <= tol`` (``tol`` defaults to 0).
+  feasible when every ``g <= tol`` (``tol`` defaults to 1e-9, which absorbs
+  round-off on active constraints).
 * A design whose model evaluation fails (geometry does not close, solver
   error, non-finite metric) is recorded with ``failed=True``, ``cv = inf``
   and ``f = +inf``.  Ranking uses Deb's feasibility rules: feasible beats
@@ -120,6 +121,16 @@ class Evaluation:
         return d
 
 
+def evaluation_from_dict(d: dict) -> Evaluation:
+    """Rebuild an Evaluation from :meth:`Evaluation.to_dict` output (None -> inf)."""
+    def arr(v):
+        return np.array([np.inf if x is None else float(x) for x in v], dtype=float)
+    return Evaluation(index=int(d["index"]), u=np.array(d["u"], dtype=float), design=d["design"],
+                      f=arr(d["f"]), g=arr(d["g"]), metrics=d.get("metrics") or {},
+                      cv=math.inf if d["cv"] is None else float(d["cv"]),
+                      feasible=bool(d["feasible"]), failed=bool(d["failed"]), error=d.get("error"))
+
+
 def _num(x):
     x = float(x)
     return x if math.isfinite(x) else None
@@ -156,7 +167,7 @@ class Problem:
     def __init__(self, space: Space, objectives: Sequence[Objective],
                  constraints: Sequence[Constraint] = (),
                  fn: Callable[[dict], dict] | None = None, name: str | None = None,
-                 feasibility_tol: float = 0.0):
+                 feasibility_tol: float = 1e-9, workers: int = 1):
         self.space = space
         self.objectives = list(objectives)
         self.constraints = list(constraints)
@@ -166,6 +177,8 @@ class Problem:
         if name:
             self.name = name
         self.feasibility_tol = feasibility_tol
+        self.workers = int(workers)          # processes used by prefetch()
+        self._pending: dict[tuple, tuple] = {}
         self.history: list[Evaluation] = []
         self._cache: dict[tuple, Evaluation] = {}
         self.n_calls = 0                 # evaluations requested (cache hits included)
@@ -208,8 +221,44 @@ class Problem:
         us = self.space.snap(self.space.encode(design))
         return self._evaluate(us, self.space.decode(us))
 
+    def key(self, u) -> tuple:
+        """Hashable identity of the design at ``u`` (after snapping)."""
+        return tuple(np.round(self.space.snap(u), 12).tolist())
+
     def _key(self, us: np.ndarray) -> tuple:
         return tuple(np.round(us, 12).tolist())
+
+    def _safe_compute(self, design: dict) -> tuple[dict, str | None]:
+        """Run the model; a design that cannot be evaluated gives ``({}, message)``."""
+        try:
+            return dict(self.compute(design)), None
+        except (EvaluationError, ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
+            return {}, f"{type(exc).__name__}: {exc}"
+
+    def prefetch(self, U) -> int:
+        """Compute the models of several designs in parallel (``workers`` > 1).
+
+        The results are held back and consumed by the following
+        ``evaluate_u`` calls, so the evaluation log, its order, the callbacks
+        and therefore every optimizer's trajectory are exactly the same as in
+        a serial run.  Returns the number of models computed.
+        """
+        if self.workers <= 1:
+            return 0
+        todo: dict[tuple, dict] = {}
+        for u in np.atleast_2d(np.asarray(U, dtype=float)):
+            us = self.space.snap(u)
+            k = self._key(us)
+            if k not in self._cache and k not in self._pending and k not in todo:
+                todo[k] = self.space.decode(us)
+        if len(todo) < 2:
+            return 0
+        from . import parallel
+        t0 = time.perf_counter()
+        results = parallel.map_compute(self, list(todo.values()), self.workers)
+        self.eval_time += time.perf_counter() - t0
+        self._pending.update(zip(todo.keys(), results))
+        return len(todo)
 
     def _evaluate(self, us: np.ndarray, design: dict) -> Evaluation:
         self.n_calls += 1
@@ -218,12 +267,8 @@ class Problem:
         if hit is not None:
             return hit
         t0 = time.perf_counter()
-        metrics: dict = {}
-        error = None
-        try:
-            metrics = dict(self.compute(design))
-        except (EvaluationError, ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
-            error = f"{type(exc).__name__}: {exc}"
+        ready = self._pending.pop(key, None)
+        metrics, error = ready if ready is not None else self._safe_compute(design)
         f = np.full(self.n_obj, np.inf)
         g = np.full(self.n_con, np.inf)
         if error is None:
@@ -254,6 +299,7 @@ class Problem:
     def reset(self) -> None:
         """Forget all evaluations (fresh run)."""
         self.history, self._cache, self.n_calls, self.eval_time = [], {}, 0, 0.0
+        self._pending = {}
 
     # -- description --------------------------------------------------------------
     def to_dict(self) -> dict:
@@ -291,18 +337,9 @@ def dominates(fa: np.ndarray, fb: np.ndarray) -> bool:
 
 def nondominated_mask(F: np.ndarray) -> np.ndarray:
     """Boolean mask of the non-dominated rows of ``F`` (minimisation). Duplicates are kept once."""
+    from .pareto import pareto_mask
     F = np.asarray(F, dtype=float)
-    n = len(F)
-    mask = np.ones(n, dtype=bool)
-    for i in range(n):
-        if not mask[i]:
-            continue
-        dom = np.all(F[i] <= F, axis=1) & np.any(F[i] < F, axis=1)
-        mask &= ~dom
-        dup = np.all(F == F[i], axis=1)
-        dup[: i + 1] = False
-        mask &= ~dup
-    return mask
+    return pareto_mask(F) if len(F) else np.zeros(0, dtype=bool)
 
 
 def pareto_of(evals: Sequence[Evaluation]) -> list[Evaluation]:

@@ -25,8 +25,8 @@ _REGISTRY = {
                  "Multi-start SLSQP with finite-difference gradients. Fast local refinement."),
     "bayes": ("bayes", "bayes", "any",
               "Gaussian-process Bayesian optimization. Best when evaluations are expensive."),
-    "nsga2": ("nsga2", "nsga2", "multi",
-              "NSGA-II with constrained domination. Pareto fronts for 2-3 objectives."),
+    "nsga2": ("nsga2", "nsga2", "any",
+              "NSGA-II with constrained domination. Pareto fronts for 2 or more objectives."),
 }
 
 

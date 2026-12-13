@@ -186,7 +186,7 @@ def test_g06_constrained_optimum_with_both_constraints_active():
         p = B.g06()
         res = cmaes(p, 6000, seed=seed)
         b = res.best
-        assert b.feasible and np.all(b.g <= 0)
+        assert b.feasible and np.all(b.g <= p.feasibility_tol)
         assert abs(b.f[0] - p.f_opt) < 1e-6 * abs(p.f_opt)          # measured: < 1e-9 relative
         assert np.all(np.abs(b.g) < 1e-7)
         assert evals_to(res, 1e-3 * abs(p.f_opt)) < 2000            # measured: <= 1109

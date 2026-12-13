@@ -147,6 +147,13 @@ class _Run:
     def known(self, u) -> Evaluation | None:
         return self.seen.get(self.key(u))
 
+    def prefetch(self, U) -> None:
+        """Let the problem compute the unseen designs of a batch in parallel (no effect on results)."""
+        if self.problem.workers > 1:
+            new = [u for u in U if self.key(u) not in self.seen][: max(self.remaining, 0)]
+            if len(new) > 1:
+                self.problem.prefetch(np.array(new))
+
     def __call__(self, u) -> Evaluation:
         k = self.key(u)
         ev = self.seen.get(k)
@@ -267,6 +274,7 @@ def differential_evolution(problem, budget: int, seed: int = 0, callback=None,
         init = init[:n_init]
         lhs = space.sample(n_init - len(init), rng, "lhs")
         U = np.vstack([np.array(init).reshape(len(init), d), lhs])
+        run.prefetch(U)
         E: list[Evaluation] = [run(u) for u in U]
         NP = len(U)
         A = np.empty((0, d))                                  # archive of replaced parents
@@ -340,6 +348,7 @@ def differential_evolution(problem, budget: int, seed: int = 0, callback=None,
             # ---- evaluation and selection (synchronous: all trials use the old population) --
             SF, SCR, dF, dCV = [], [], [], []
             newU, newE, replaced = U.copy(), list(E), []
+            run.prefetch(T)
             for i in range(NP):
                 ev = run(T[i])
                 if not better(E[i], ev):                     # trial better or equal

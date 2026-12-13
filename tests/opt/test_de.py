@@ -71,7 +71,7 @@ def test_g06_constrained_optimum_with_both_constraints_active():
         p = B.g06()
         res = de(p, 6000, seed=seed)
         b = res.best
-        assert b.feasible and np.all(b.g <= 0)
+        assert b.feasible and np.all(b.g <= p.feasibility_tol)
         assert abs(b.f[0] - p.f_opt) < 1e-5 * abs(p.f_opt)          # measured: < 2e-10 relative
         assert np.all(np.abs(b.g) < 1e-6)                           # both active
         assert np.allclose([b.design["x1"], b.design["x2"]], p.x_opt[0], atol=1e-4)
@@ -87,7 +87,8 @@ def test_rosenbrock_disk_optimum_on_constraint_boundary():
 
 def test_feasibility_rule_best_never_gets_worse():
     res = de(B.g06(), 3000, seed=1)
-    keys = [(t["best_cv"] > 0, t["best_cv"] if t["best_cv"] > 0 else t["best_f"]) for t in res.trace]
+    tol = 1e-8                      # the problem counts round-off sized violations as feasible
+    keys = [(t["best_cv"] > tol, t["best_cv"] if t["best_cv"] > tol else t["best_f"]) for t in res.trace]
     assert all(a >= b for a, b in zip(keys, keys[1:]))
     assert res.trace[0]["n_feasible"] == 0 and res.trace[-1]["n_feasible"] == res.trace[-1]["pop_size"]
 

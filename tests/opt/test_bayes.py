@@ -199,7 +199,7 @@ def test_g06_thin_feasible_crescent(seed):
     p = B.g06()
     res = bayes(p, 60, seed=seed)
     best = res.best
-    assert best.feasible and np.all(best.g <= 0.0)
+    assert best.feasible and np.all(best.g <= 1e-9)
     assert 0.0 <= best.f[0] - p.f_opt < 1e-3 * abs(p.f_opt)
     assert abs(best.design["x1"] - 14.095) < 0.05 and abs(best.design["x2"] - 0.84296) < 0.1
     # feasibility search first, then constrained EI

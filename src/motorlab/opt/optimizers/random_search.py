@@ -15,7 +15,10 @@ def random_search(problem, budget: int, seed: int = 0, callback=None, method: st
     U = problem.space.sample(budget, as_rng(seed), method)
     evals = []
     msg = "budget exhausted"
-    for u in U:
+    CH = 4 * max(problem.workers, 1)
+    for i, u in enumerate(U):
+        if i % CH == 0:
+            problem.prefetch(U[i:i + CH])
         evals.append(problem.evaluate_u(u))
         if callback is not None and callback(evals):
             msg = "stopped by callback"

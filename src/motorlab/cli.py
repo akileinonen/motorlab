@@ -10,6 +10,7 @@
     motorlab map design.json [--png map.png]         efficiency map
     motorlab sweep design.json --param geometry.magnet_thickness --values 0.002,0.003
     motorlab build design.json --out DIR             winding guide, diagrams, CAD files
+    motorlab opt tools                               optimization studies (agent tools)
     motorlab materials                               built-in material data
     motorlab schema                                  design fields and metric keys
 
@@ -103,6 +104,12 @@ def main(argv=None) -> int:
     try:                                  # build package: winding guide, diagrams, CAD
         from .buildkit.cli import add_subparser
         add_subparser(sub)
+    except ImportError:
+        pass
+
+    try:                                  # optimization studies and agent tools
+        from .opt.cli import add_subparser as add_opt
+        add_opt(sub)
     except ImportError:
         pass
 

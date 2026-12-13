@@ -188,17 +188,58 @@ def carter_coefficient(slot_pitch: float, slot_opening: float, g_eff: float) -> 
     return slot_pitch / (slot_pitch - gamma * g_eff)
 
 
-def relative_permeance(theta: np.ndarray, Qs: int, R_s: float, slot_opening: float,
-                       g_eff: float) -> np.ndarray:
-    """Relative air-gap permeance lambda(theta) in [0, 1], slot centres at 2 pi s / Qs.
+def _zhu_beta(y: np.ndarray, slot_opening: float, g_eff: float) -> np.ndarray:
+    """Slot-centre field reduction beta at distance y from the smooth surface.
 
-    Under a tooth lambda = 1.  Over a slot opening the flux is assumed to
-    travel the gap and then follow circular arcs to the nearer slot wall
-    (infinitely deep slot), so the path is longer by (pi/2)*distance to the
-    nearest edge:  lambda = g_eff / (g_eff + (pi/2) x).
+    Conformal-map result for a single infinitely deep slot facing a smooth
+    surface at distance g_eff (Zhu & Howe 1993, Part III):
+
+        beta = 1/2 [1 - 1/sqrt(1 + (b0/2g')^2 (1 + v^2))]
+        y pi / b0 = 1/2 ln[(sqrt(a^2+v^2)+v)/(sqrt(a^2+v^2)-v)]
+                    + (2g'/b0) arctan[(2g'/b0) v / sqrt(a^2+v^2)],   a^2 = 1 + (2g'/b0)^2
+
+    y = 0 is the smooth (rotor iron) surface, y = g_eff the slotted bore.
     """
+    from scipy.optimize import brentq
+    u = 2.0 * g_eff / slot_opening
+    a2 = 1.0 + u * u
+
+    def f(v, target):
+        q = np.sqrt(a2 + v * v)
+        return 0.5 * np.log((q + v) / (q - v)) + u * np.arctan(u * v / q) - target
+    out = []
+    for yy in np.atleast_1d(y):
+        target = yy * pi / slot_opening
+        if target <= 0:
+            v = 0.0
+        else:
+            hi = 1.0
+            while f(hi, target) < 0 and hi < 1e12:
+                hi *= 4.0
+            v = brentq(f, 0.0, hi, args=(target,))
+        out.append(0.5 * (1.0 - 1.0 / sqrt(1.0 + (1.0 + v * v) / (u * u))))
+    return np.array(out)
+
+
+def relative_permeance(theta: np.ndarray, Qs: int, R_s: float, slot_opening: float,
+                       g_eff: float, y: float | None = None) -> np.ndarray:
+    """Relative air-gap permeance lambda(theta) (1 under teeth), slot centres at 2 pi s / Qs.
+
+    Zhu & Howe's single-slot conformal-map model: over +-0.8 slot-opening
+    angles around each slot centre
+
+        lambda = 1 - beta - beta cos(pi theta / (0.8 alpha_0)),   alpha_0 = b0 / R_s
+
+    evaluated at distance ``y`` from the smooth rotor-iron surface of the
+    equivalent gap (default: the middle of the equivalent gap).
+    """
+    y = 0.5 * g_eff if y is None else y
+    beta = float(_zhu_beta(np.array([y]), slot_opening, g_eff)[0])
     tau = 2 * pi / Qs
     th = (np.asarray(theta) + tau / 2) % tau - tau / 2      # angle from nearest slot centre
-    half = slot_opening / (2 * R_s)
-    x = np.clip(half - np.abs(th), 0.0, None) * R_s           # distance to nearest edge inside opening
-    return g_eff / (g_eff + 0.5 * pi * x)
+    a0 = slot_opening / R_s
+    w = min(0.8 * a0, tau / 2)
+    lam = np.ones_like(th)
+    inside = np.abs(th) <= w
+    lam[inside] = 1.0 - beta - beta * np.cos(pi * th[inside] / w)
+    return lam

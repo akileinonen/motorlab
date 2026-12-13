@@ -7,7 +7,7 @@ import pytest
 from motorlab import Performance, Drive, Thermal
 from motorlab.core.materials import STEELS, MU0, rho_cu, awg_to_mm, mm_to_awg, MAGNETS
 from motorlab.pmsm.performance import LossModel, ThermalModel
-from conftest import make_machine
+from core_helpers import make_machine
 
 
 @pytest.fixture

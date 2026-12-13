@@ -6,7 +6,7 @@ import pytest
 
 from motorlab import SPMGeometry, SPMMachine, WindingSpec
 from motorlab.core.materials import MU0, rho_cu
-from conftest import make_machine
+from core_helpers import make_machine
 
 
 @pytest.mark.parametrize("kw", [dict(rotor="inner"), dict(rotor="outer", poles=14),

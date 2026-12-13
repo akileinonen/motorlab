@@ -97,6 +97,9 @@ def winding_plan(machine: SPMMachine, length_allowance: float = 0.10) -> dict:
     air gap.  Following the coil order given, the finish lead of each coil
     joins the start lead of the next; the plan lists which leads go to the
     terminals and which form the star point (or the delta corners).
+
+    This is the compact electromagnetic summary; :mod:`motorlab.buildkit` produces
+    the full build package (diagrams, jumpers, bill of materials, CAD files).
     """
     wd, w, g = machine.winding, machine.wspec, machine.geom
     a = w.parallel_paths
@@ -111,7 +114,9 @@ def winding_plan(machine: SPMMachine, length_allowance: float = 0.10) -> dict:
             paths.append([{
                 "tooth": c.slot_in + 1 if wd.is_concentrated else None,
                 "slot_go": c.slot_in + 1, "slot_return": c.slot_out + 1,
-                "direction": "CCW" if c.sign > 0 else "CW",
+                # a positive coil (go = +z in slot_in, normal pointing radially inward) is
+                # CCW seen from inside the bore and CW seen from outside the stator
+                "direction": "CCW" if (c.sign > 0) == (g.rotor_type == "inner") else "CW",
                 "turns": w.turns_per_coil,
             } for c in members])
         plan_phases[PH[ph]] = {

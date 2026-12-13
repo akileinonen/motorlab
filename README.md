@@ -95,6 +95,9 @@ spots: [docs/VALIDATION.md](docs/VALIDATION.md).
 
 * Slot `s` is centred at `2*pi*s/Qs`; tooth `s` lies between slots `s` and `s+1`.
 * Rotor angle `alpha` is the position of a north-pole centre (mechanical rad).
+* The stator is viewed from the +z end, theta counter-clockwise. A positive coil has
+  +z current (towards the viewer, dot) in `slot_in` and returns in `slot_out`; it is
+  CCW seen from inside the bore and CW seen from outside the stator.
 * Flux linkage is right-handed, `psi = L (A_go - A_return)`; torque is positive in `+theta`.
 * Electrical quantities in results refer to the equivalent star machine: peak
   line current, peak line-to-neutral voltage, amplitude-invariant dq frame.

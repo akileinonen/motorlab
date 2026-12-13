@@ -10,7 +10,7 @@ import pytest
 
 from motorlab import SPMMachine
 from motorlab.fem.polar import PolarFEM
-from conftest import make_machine
+from core_helpers import make_machine
 
 pytestmark = pytest.mark.slow
 

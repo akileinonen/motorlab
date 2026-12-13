@@ -1,0 +1,4 @@
+node_modules/
+*.tsbuildinfo
+e2e/out/
+preview/

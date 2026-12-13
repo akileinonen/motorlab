@@ -1,0 +1,46 @@
+.chart-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px 8px; min-width: 0; }
+.chart-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+.chart-head .titles { flex: 1; min-width: 0; }
+.chart-title { font-weight: 600; }
+.chart-sub { color: var(--text-secondary); font-size: 12px; }
+.chart-actions { display: flex; gap: 4px; flex: none; }
+.chart-actions button { background: none; border: 1px solid transparent; border-radius: 4px; color: var(--text-secondary); cursor: pointer; padding: 1px 6px; font-size: 12px; }
+.chart-actions button:hover, .chart-actions button[aria-pressed="true"] { border-color: var(--border); color: var(--text-primary); background: var(--surface-2); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 2px 0 4px; }
+.chart-legend button { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 1px 2px; cursor: pointer; color: var(--text-primary); font-size: 12px; border-radius: 4px; }
+.chart-legend button.off { color: var(--text-muted); text-decoration: line-through; }
+.chart-legend button.off .key { opacity: 0.25; }
+.chart-legend .key { display: inline-block; width: 14px; height: 0; border-top: 2px solid; border-radius: 1px; }
+.chart-legend .key.rect { height: 9px; width: 9px; border: 0; border-radius: 2px; }
+.chart-legend .key.dash { border-top-style: dashed; border-top-width: 1.5px; }
+.chart-body { position: relative; min-width: 0; }
+.chart-body svg { display: block; overflow: visible; }
+.chart-body svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chart-body canvas { display: block; position: absolute; }
+.chart-axis text, .chart-tick { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-axis-title { fill: var(--text-secondary); font-size: 11.5px; }
+.chart-grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-axis-line { stroke: var(--border); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-ref { stroke: var(--text-secondary); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart-ref-label { fill: var(--text-secondary); font-size: 11px; paint-order: stroke; stroke: var(--surface-1); stroke-width: 3px; stroke-linejoin: round; }
+.chart-halo { paint-order: stroke; stroke: var(--surface-1); stroke-width: 3px; stroke-linejoin: round; fill: var(--text-primary); font-size: 11px; }
+.chart-crosshair { stroke: var(--text-muted); stroke-width: 1; shape-rendering: crispEdges; pointer-events: none; }
+.chart-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface-3); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28); white-space: nowrap; max-width: 260px; }
+.chart-tip .tip-head { color: var(--text-secondary); margin-bottom: 3px; }
+.chart-tip .tip-row { display: flex; align-items: center; gap: 6px; }
+.chart-tip .tip-row .key { display: inline-block; width: 10px; border-top: 2px solid; flex: none; }
+.chart-tip .tip-row .v { font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.chart-tip .tip-row .n { color: var(--text-secondary); }
+.chart-table-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+.chart-table-wrap table.data th { background: var(--surface-2); }
+.chart-note { color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+.colorbar-label { fill: var(--text-secondary); font-size: 11px; }
+
+.barlist { display: grid; gap: 7px; }
+.barlist-row { display: grid; grid-template-columns: minmax(84px, 34%) 1fr auto; align-items: center; gap: 10px; }
+.barlist-row .name { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.barlist-row .track { height: 8px; border-radius: 4px; background: var(--surface-3); position: relative; overflow: hidden; }
+.barlist-row .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; min-width: 2px; }
+.barlist-row .limit { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-secondary); }
+.barlist-row .val { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.barlist-row .val .sub { color: var(--text-muted); margin-left: 6px; }

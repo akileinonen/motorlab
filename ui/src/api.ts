@@ -1,0 +1,44 @@
+import type {
+  Catalog, ComboRow, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(public kind: string, message: string) {
+    super(message);
+  }
+}
+
+async function call<T>(route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`api/${route}`, body === undefined
+      ? { signal }
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError("network", "Cannot reach the motorlab server. Start it with: python ui/server/serve.py");
+  }
+  let json: { ok: boolean; data?: T; error?: { type: string; message: string } };
+  try {
+    json = await res.json();
+  } catch {
+    throw new ApiError("network", `Server returned an unreadable response (HTTP ${res.status}).`);
+  }
+  if (!json.ok) throw new ApiError(json.error?.type ?? "internal", json.error?.message ?? "unknown error");
+  return json.data as T;
+}
+
+export const api = {
+  catalog: (s?: AbortSignal) => call<Catalog>("catalog", undefined, s),
+  evaluate: (design: Design, s?: AbortSignal) => call<Evaluation>("evaluate", { design }, s),
+  waveforms: (design: Design, o: { speed_rpm?: number; i_peak?: number; mode?: "sine" | "six_step"; gamma_deg?: number; T_magnet?: number; n?: number } = {}, s?: AbortSignal) =>
+    call<Waveforms>("waveforms", { design, ...o }, s),
+  field: (design: Design, o: { rotor_angle_deg?: number; T_magnet?: number; n_theta?: number; n_r?: number; span?: "pole_pair" | "full" } = {}, s?: AbortSignal) =>
+    call<FieldResult>("field", { design, ...o }, s),
+  operatingPoint: (design: Design, o: { speed_rpm: number; torque_Nm?: number; i_q?: number; i_d?: number; thermal?: boolean }, s?: AbortSignal) =>
+    call<OperatingPoint>("operating_point", { design, ...o }, s),
+  efficiencyMap: (design: Design, o: { n_speed?: number; n_torque?: number; max_speed_rpm?: number } = {}, s?: AbortSignal) =>
+    call<EfficiencyMap>("efficiency_map", { design, ...o }, s),
+  combos: (o: { max_slots?: number; max_poles?: number; layers?: number; concentrated_only?: boolean } = {}, s?: AbortSignal) =>
+    call<{ rows: ComboRow[] }>("combos", o, s),
+};

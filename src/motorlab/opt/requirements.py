@@ -220,6 +220,13 @@ def spec_from_requirements(requirements: dict) -> dict:
     if "max_material_cost" in r:
         constraints.append({"name": "material cost", "metric": "material_cost", "op": "<=",
                             "limit": r["max_material_cost"]})
+    if any(o["metric"] in ("cogging_torque_peak_Nm", "torque_ripple_pct") for o in objectives):
+        # the analytic cogging / ripple figures assume unsaturated tooth tips
+        constraints.append({"name": "tooth tips unsaturated (cogging model valid)",
+                            "metric": "tooth_tip_flux_ratio", "op": "<=", "limit": 1.0})
+        notes.append("Cogging torque and torque ripple come from an ideal-iron model that is only "
+                     "reliable while the tooth tips are unsaturated, so the study keeps "
+                     "tooth_tip_flux_ratio <= 1. Confirm the chosen design with fem_check.")
     if outer:
         bore = float(r.get("min_bore_diameter_mm", 0.2 * r["max_outer_diameter_mm"]))
         metrics["stator_bore_mm"] = ("2e3*(geometry.stator_gap_radius - geometry.tooth_tip_height"

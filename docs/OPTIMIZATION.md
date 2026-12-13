@@ -231,5 +231,8 @@ efficiency against mass), candidate with 82 % efficiency and 0.38 kg:
 | Torque ripple | 8 % | 23 % | 2.7 |
 
 Torque, flux and losses agree to a few percent (losses conservatively); cogging does not, and at
-11 % of the rated torque it would be felt. A study where smoothness matters should therefore carry
-cogging or ripple as an objective and still be closed with `fem_check`.
+11 % of the rated torque it would be felt. The cause is tooth-tip saturation, which the ideal-iron
+cogging model cannot see; `evaluate` reports it as `tooth_tip_flux_ratio` (above 1 the cogging and
+ripple figures are flagged unreliable). A study where smoothness matters should carry cogging or
+ripple as an objective together with `tooth_tip_flux_ratio <= 1` (`spec_from_requirements` adds
+that constraint by itself) and still be closed with `fem_check`.

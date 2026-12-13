@@ -288,7 +288,12 @@ def test_requirement_options_become_constraints_and_objectives():
     assert cons["Kv not too low"]["limit"] == pytest.approx(55.8)
     assert [o["metric"] for o in spec["objectives"]] == ["material_cost", "torque_ripple_pct"]
     assert spec["limits"] == {"max_fill": 0.55, "max_strands": 4}
-    MotorProblem(spec)
+    assert cons["tooth tips unsaturated (cogging model valid)"]["metric"] == "tooth_tip_flux_ratio"
+    assert any("fem_check" in n for n in out["notes"])
+    assert "tooth tips unsaturated (cogging model valid)" not in [
+        c["name"] for c in spec_from_requirements(REQ_OUT)["spec"]["constraints"]]
+    p = MotorProblem(spec)
+    assert not p.evaluate_u(np.full(p.dim, 0.5)).failed        # the metric exists in the model
 
 
 def test_demanding_requirements_produce_a_warning_note():

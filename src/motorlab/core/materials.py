@@ -78,9 +78,14 @@ def get_magnet(spec) -> Magnet:
         return spec
     if isinstance(spec, dict):
         return Magnet(**spec)
-    try:
+    if not isinstance(spec, str):
+        return spec                      # duck-typed object, e.g. motorlab.materials.PermanentMagnet
+    if spec in MAGNETS:
         return MAGNETS[spec]
-    except KeyError:
+    try:                                 # extended, cited library
+        from ..materials import get_magnet as _lib
+        return _lib(spec)
+    except Exception:
         raise KeyError(f"unknown magnet '{spec}'. Known: {sorted(MAGNETS)}") from None
 
 
@@ -215,9 +220,14 @@ def get_steel(spec) -> Steel:
         if "p15_50" in d:
             return steel_from_datasheet(**d)
         return Steel(**d)
-    try:
+    if not isinstance(spec, str):
+        return spec                      # duck-typed object, e.g. motorlab.materials.SoftMagnetic
+    if spec in STEELS:
         return STEELS[spec]
-    except KeyError:
+    try:                                 # extended, cited library
+        from ..materials import get_steel as _lib
+        return _lib(spec)
+    except Exception:
         raise KeyError(f"unknown steel '{spec}'. Known: {sorted(STEELS)}") from None
 
 

@@ -7,18 +7,25 @@ import { drawable } from "../geometry";
 import { useStore, type Selection } from "../store";
 import type { Evaluation, PhaseName } from "../types";
 import { Notice, Segmented } from "../ui";
-import { MotorScene, type CutMode } from "./scene";
+import { api } from "../api";
+import { useSim } from "../useSim";
+import type { Waveforms } from "../types";
+import { AnimPanel, type AnimPanelHandle } from "./AnimPanel";
+import { MotorScene, type AnimState, type CutMode, type DriveData } from "./scene";
 import "./viewport.css";
 
 declare global {
   interface Window {
-    __motorlabViewport?: { coilCount: number; slotCount: number; magnetCount: number };
+    __motorlabViewport?: {
+      coilCount: number; slotCount: number; magnetCount: number;
+      anim?: { running: boolean; energized: boolean; rotorAngleDeg: number; currents: number[]; toothMmf: number[] };
+    };
   }
 }
 
 const PHASES: PhaseName[] = ["A", "B", "C"];
 
-function describe(sel: Selection, ev: Evaluation | null, slots: number): string | null {
+function describe(sel: Selection, ev: Evaluation | null, slots: number, outer = false): string | null {
   if (!sel) return null;
   if (sel.kind === "slot") {
     const here = ev?.winding.coils.map((c, i) => ({ c, i })).filter(({ c }) => c.slot_in === sel.index || c.slot_out === sel.index) ?? [];
@@ -29,7 +36,7 @@ function describe(sel: Selection, ev: Evaluation | null, slots: number): string 
     const c = ev?.winding.concentrated ? ev.winding.coils.findIndex((c) => c.slot_in === sel.index) : -1;
     return `Tooth ${sel.index + 1} · between slots ${sel.index + 1} and ${((sel.index + 1) % slots) + 1}${c >= 0 ? ` · carries coil ${c + 1}` : ""}`;
   }
-  if (sel.kind === "magnet") return `Magnet ${sel.index + 1} · ${sel.index % 2 === 0 ? "north" : "south"} pole facing the gap`;
+  if (sel.kind === "magnet") return `Magnet ${sel.index + 1} · ${(sel.index % 2 === 0) !== outer ? "north" : "south"} pole facing the gap`;
   if (sel.kind === "phase") return `Phase ${sel.phase}`;
   const c = ev?.winding.coils[sel.index];
   if (!c) return `Coil ${sel.index + 1}`;
@@ -55,6 +62,7 @@ export function Viewport3D() {
   const [cut, setCut] = useState<CutMode>("half");
   const [tip, setTip] = useState<{ x: number; y: number; text: string; flip: boolean } | null>(null);
   const [ready, setReady] = useState(0);
+  const panelRef = useRef<AnimPanelHandle>(null);
 
   // create / destroy the renderer
   useEffect(() => {
@@ -68,7 +76,13 @@ export function Viewport3D() {
       return;
     }
     sceneRef.current = scene;
-    scene.onStats = (s) => { window.__motorlabViewport = { ...s }; };
+    scene.onStats = (s) => { window.__motorlabViewport = { ...window.__motorlabViewport, ...s }; };
+    scene.onAnim = (a: AnimState) => {
+      panelRef.current?.update(a);
+      if (window.__motorlabViewport) {
+        window.__motorlabViewport.anim = { running: a.running, energized: a.energized, rotorAngleDeg: a.rotorAngleDeg, currents: a.currents, toothMmf: a.toothMmf };
+      }
+    };
     const ro = new ResizeObserver(() => scene.resize());
     ro.observe(host);
     setReady((n) => n + 1);
@@ -93,6 +107,25 @@ export function Viewport3D() {
   useEffect(() => {
     if (g && w) sceneRef.current?.build({ geometry: g, winding: w, coils });
   }, [g, w?.layers, w?.end_extension, coils, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  // phase currents against rotor angle from the core, for the running-motor animation
+  const wave = useSim<Waveforms, { n: number }>("viewport-waveforms", (d, o, sig) => api.waveforms(d, o, sig), { n: 360 }, view.energize);
+  const drive = useMemo<DriveData | null>(() => {
+    const wf = wave.data;
+    if (!view.energize || !wf || !coils || !g || !evaluation) return null;
+    const ed = evaluation.design;
+    // the table must belong to the layout on screen
+    if (ed.geometry.poles !== g.poles || ed.geometry.slots !== g.slots || wf.phase_current_A.length !== 3) return null;
+    const n = wf.rotor_angle_deg.length;
+    const periodDeg = 360 / (g.poles / 2);
+    if (n < 12 || Math.abs((wf.rotor_angle_deg[1] - wf.rotor_angle_deg[0]) * n - periodDeg) > 1e-6 * periodDeg) return null;
+    let iMax = 0;
+    for (const arr of wf.phase_current_A) for (const x of arr) iMax = Math.max(iMax, Math.abs(x));
+    if (!(iMax > 0)) return null;
+    return { periodDeg, currents: wf.phase_current_A as [number[], number[], number[]], torque: wf.torque_Nm, iMax };
+  }, [wave.data, view.energize, coils, g?.poles, g?.slots, evaluation]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { sceneRef.current?.setDrive(drive); }, [drive, ready]);
+  // the panel mounts after the first drive data: push the present state into it
+  useEffect(() => { const a = sceneRef.current?.anim; if (a && drive) panelRef.current?.update(a); }, [drive, theme, ready]);
   useEffect(() => { sceneRef.current?.setTheme(theme); }, [theme, ready]);
   useEffect(() => { sceneRef.current?.setView(view, cut); }, [view, cut, ready]);
   useEffect(() => { sceneRef.current?.setHighlight(selection, hover); }, [selection, hover, ready]);
@@ -113,7 +146,7 @@ export function Viewport3D() {
       const hit = sc.pick(clientX, clientY);
       const st = useStore.getState();
       if (!same(hit, st.hover)) st.setHover(hit);
-      const text = describe(hit, st.evaluation, st.design?.geometry.slots ?? 0);
+      const text = describe(hit, st.evaluation, st.design?.geometry.slots ?? 0, st.design?.geometry.rotor_type === "outer");
       const r = host.getBoundingClientRect();
       setTip(text ? { x: clientX - r.left, y: clientY - r.top, text, flip: clientX - r.left > r.width - 330 } : null);
     });
@@ -151,7 +184,7 @@ export function Viewport3D() {
       {sw && <span className="sw" style={{ background: sw }} />}{label}
     </button>
   );
-  const selText = describe(selection, evaluation, g?.slots ?? 0);
+  const selText = describe(selection, evaluation, g?.slots ?? 0, g?.rotor_type === "outer");
 
   return (
     <div className="vp">
@@ -202,7 +235,16 @@ export function Viewport3D() {
               <label className="lbl" htmlFor="vp-rotor">Rotor</label>
               <input id="vp-rotor" type="range" min={0} max={360} step={0.5} value={view.rotorAngleDeg} onChange={(e) => setView({ rotorAngleDeg: Number(e.target.value) })} />
               <span className="val">{view.rotorAngleDeg.toFixed(0)}°</span>
-              {chip(view.spin, "Spin", () => setView({ spin: !view.spin }))}
+            </div>
+            <div className="vp-group" role="group" aria-label="Animation">
+              <button type="button" className={`vp-chip run ${view.spin ? "on" : ""}`} aria-pressed={view.spin} data-testid="vp-run"
+                title="Turn the rotor. With Currents on, the coils and tooth tips follow the phase currents." onClick={() => setView({ spin: !view.spin })}>
+                {view.spin ? "❚❚ Pause" : "▶ Run"}
+              </button>
+              {chip(view.energize, "Currents", () => setView({ energize: !view.energize }))}
+              <select aria-label="Animation speed" data-testid="vp-speed" value={String(view.animSpeed)} onChange={(e) => setView({ animSpeed: Number(e.target.value) })}>
+                {[0.25, 0.5, 1, 2].map((v) => <option key={v} value={String(v)}>{v}×</option>)}
+              </select>
             </div>
           </div>
           <div className="vp-legend" aria-hidden>
@@ -215,11 +257,11 @@ export function Viewport3D() {
                 <div className="item"><span className="sw" style={{ background: "#9887ef" }} />Coil sign −</div>
               </>
             )}
-            {view.showCoils && <div className="item">▲ current for + phase current</div>}
-            {view.showMagnets && (
+            {view.showCoils && <div className="item">▲ {drive ? "current now · brighter coil = more current" : "current for + phase current"}</div>}
+            {(view.showMagnets || (drive && view.showStator)) && (
               <>
-                <div className="item"><span className="sw" style={{ background: MATERIAL.magnetN }} />North pole</div>
-                <div className="item"><span className="sw" style={{ background: MATERIAL.magnetS }} />South pole</div>
+                <div className="item"><span className="sw" style={{ background: MATERIAL.magnetN }} />North face{drive && view.showStator ? " (magnets, tooth tips)" : ""}</div>
+                <div className="item"><span className="sw" style={{ background: MATERIAL.magnetS }} />South face{drive && view.showStator ? " (magnets, tooth tips)" : ""}</div>
               </>
             )}
           </div>
@@ -228,6 +270,9 @@ export function Viewport3D() {
             {canDraw && !coils && view.showCoils && <span className="muted">Coils appear once the winding layout is valid.</span>}
             {canDraw && coils && selText && <span className="vp-group" style={{ padding: "3px 8px" }} data-testid="vp-selection">{selText}</span>}
           </div>
+          {drive && wave.data && (
+            <AnimPanel ref={panelRef} drive={drive} theme={theme} torqueMean={wave.data.torque_mean_Nm} mode={wave.data.mode} />
+          )}
           {tip && <div className="vp-tip" style={{ left: tip.x, top: tip.y, transform: tip.flip ? "translate(calc(-100% - 12px), 14px)" : undefined }} role="tooltip">{tip.text}</div>}
         </>
       )}

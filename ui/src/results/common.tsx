@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import "./results.css";
 import { Notice, NumberInput, Stat } from "../ui";
 import type { SimState } from "../useSim";
+import type { usePlayhead } from "./playhead";
 
 /** Stat tile with a stable test id (the wrapper does not take part in layout). */
 export function Tile(p: { id: string; label: string; value: ReactNode; unit?: string; sub?: ReactNode; title?: string }) {
@@ -57,3 +58,22 @@ export function Status(p: { level: StatusLevel; children: ReactNode }) {
 }
 
 export const ANGLE_TICKS = [0, 60, 120, 180, 240, 300, 360];
+
+/** Play / pause and scrub for a cursor that sweeps one electrical period across the waveform charts. */
+export function PlayBar(p: { play: ReturnType<typeof usePlayhead>; testId?: string }) {
+  const { play } = p;
+  return (
+    <div className="ctl-row transport" role="group" aria-label="Waveform cursor">
+      <button type="button" className={`btn ${play.playing ? "" : "primary"}`} data-testid={p.testId} aria-pressed={play.playing}
+        onClick={() => play.setPlaying(!play.playing)} title="Sweep a cursor through one electrical period on the charts below">
+        {play.playing ? "❚❚ Pause" : "▶ Play"}
+      </button>
+      <label className="ctl scrub">
+        <span>Electrical angle</span>
+        <input type="range" min={0} max={360} step="any" value={play.angle} aria-label="Electrical angle of the cursor"
+          onChange={(e) => { play.setPlaying(false); play.scrub(Number(e.target.value)); }} />
+      </label>
+      <span className="ctl"><b className="num">{play.angle.toFixed(0)}°</b> elec</span>
+    </div>
+  );
+}

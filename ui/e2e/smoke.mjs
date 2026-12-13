@@ -52,6 +52,24 @@ for (const [tab, sel] of [
   await shot(`02-${tab}`);
 }
 
+// run mode: the rotor turns and the coils carry current
+await page.click('[data-testid="vp-run"]');
+await page.waitForFunction(() => window.__motorlabViewport?.anim?.running, null, { timeout: 10000 });
+const a0 = await page.evaluate(() => window.__motorlabViewport.anim.rotorAngleDeg);
+await page.waitForTimeout(1200);
+const an = await page.evaluate(() => window.__motorlabViewport.anim);
+check("run mode turns the rotor with currents on", an.rotorAngleDeg !== a0 && an.energized && an.currents.some((i) => Math.abs(i) > 1), `angle ${a0.toFixed(1)} -> ${an.rotorAngleDeg.toFixed(1)}`);
+check("phase currents sum to zero", Math.abs(an.currents[0] + an.currents[1] + an.currents[2]) < 1e-6 * 20 + 1e-9);
+await shot("06-run");
+await page.click('[data-testid="vp-run"]');
+await page.click('[data-testid="tab-field"]');
+await page.waitForSelector('[data-testid="chart-tooth-flux"]', { timeout: 20000 });
+const f0 = await page.textContent('[data-testid="field-angle"]');
+await page.waitForTimeout(700);
+await shot("07-field-anim");
+check("field animation advances", (await page.textContent('[data-testid="field-angle"]')) !== f0);
+await page.click('[data-testid="field-play"]');
+
 if (!DEMO) {
   // editing a parameter re-evaluates and rebuilds the 3D model
   await page.click('[data-testid="tab-summary"]');

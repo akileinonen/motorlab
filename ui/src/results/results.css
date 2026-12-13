@@ -18,3 +18,6 @@
 .status.serious .ico { background: var(--serious); color: #191919; } .status.critical .ico { background: var(--critical); }
 .identity { color: var(--text-secondary); }
 .identity b { color: var(--text-primary); font-weight: 600; }
+.transport .scrub { flex: 1 1 160px; min-width: 140px; }
+.transport .scrub input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--accent); }
+.transport .num { color: var(--text-primary); font-variant-numeric: tabular-nums; display: inline-block; min-width: 3.2em; text-align: right; }

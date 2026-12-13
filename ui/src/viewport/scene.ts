@@ -7,7 +7,8 @@ import { drawable } from "../geometry";
 import type { Selection, ViewOptions } from "../store";
 import type { Coil, Geometry, PhaseName, WindingSpec } from "../types";
 import { lapCoil, toothCoil } from "./coils";
-import { circle, magnetPolygon, sectionDims, slotPolygon, statorProfile, toothAt, toothPolygon, type Pt, type SectionDims } from "./profile";
+import { gapPolarity, sampleWave, toothHarmonic, toothMmf } from "./mmf";
+import { arc, circle, magnetPolygon, sectionDims, slotPolygon, statorProfile, toothAt, toothPolygon, type Pt, type SectionDims } from "./profile";
 
 export type CutMode = "half" | "mid";
 export type Theme = "dark" | "light";
@@ -17,6 +18,23 @@ export interface BuildInput {
   coils: Coil[] | null;
 }
 export interface SceneStats { coilCount: number; slotCount: number; magnetCount: number }
+/** Phase currents and torque over one electrical period, tabulated against the rotor angle. */
+export interface DriveData {
+  periodDeg: number; // mechanical degrees per electrical period (360 / pole pairs)
+  currents: [number[], number[], number[]]; // phase-winding currents A, B, C [A]
+  torque: number[]; // [N m]
+  iMax: number; // largest |phase current| in the table
+}
+export interface AnimState {
+  running: boolean;
+  energized: boolean;
+  rotorAngleDeg: number; // mechanical, slider + spin
+  thetaEDeg: number; // position within the electrical period, 0..360
+  currents: [number, number, number];
+  torque: number | null;
+  toothMmf: number[]; // ampere-turns per tooth, + = outward
+  leadDeg: number | null; // electrical angle by which the stator field leads the magnets
+}
 
 const DIRECTION_COLOR = { pos: "#d28e05", neg: "#9887ef" }; // sign +1 / -1
 const BG: Record<Theme, string> = { dark: "#14161a", light: "#eef0f3" };
@@ -86,7 +104,13 @@ function arrowGeometry(): THREE.BufferGeometry {
 }
 
 interface CapGroup { color: THREE.Color; meshes: THREE.Mesh[] }
-interface CoilEntry { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; arrows: THREE.Mesh[]; coil: Coil; index: number }
+interface ArrowEntry { mesh: THREE.Mesh; qPos: THREE.Quaternion; qNeg: THREE.Quaternion; size: number }
+interface CoilEntry {
+  mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; arrows: ArrowEntry[]; coil: Coil; index: number;
+  focus: number; vis: boolean; dim: boolean; // set by applyStyles, used by applyDrive
+}
+const DARK_COIL = new THREE.Color("#20242b");
+const TMP = new THREE.Color();
 
 export class MotorScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -95,6 +119,13 @@ export class MotorScene {
   readonly controls: OrbitControls;
   stats: SceneStats = { coilCount: 0, slotCount: 0, magnetCount: 0 };
   onStats?: (s: SceneStats) => void;
+  /** Called when the animation state changes (throttled to about 15 Hz while running). */
+  onAnim?: (s: AnimState) => void;
+  anim: AnimState | null = null;
+  private drive: DriveData | null = null;
+  private fMax = 0; // largest tooth MMF over the period, for a steady colour scale
+  private toothTips: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }[] = [];
+  private lastEmit = 0;
 
   private root = new THREE.Group();
   private statorGroup = new THREE.Group();
@@ -171,9 +202,13 @@ export class MotorScene {
     if (this.disposed) return;
     const spinning = !!this.view?.spin;
     if (spinning) {
+      // one electrical period every 2.5 s at speed 1, whatever the pole count
       const dt = this.lastT ? Math.min(0.1, (t - this.lastT) / 1000) : 0;
-      this.spinAngle = (this.spinAngle + dt * 0.5) % (2 * Math.PI);
+      const pp = Math.max(1, (this.dims?.poles ?? 2) / 2);
+      const omega = ((2 * Math.PI) / pp / 2.5) * (this.view?.animSpeed ?? 1);
+      this.spinAngle = (this.spinAngle + dt * omega) % (2 * Math.PI);
       this.applyRotor();
+      this.applyDrive(t);
       this.lastT = t;
     } else this.lastT = 0;
     if (this.needs || spinning) {
@@ -222,6 +257,8 @@ export class MotorScene {
     this.toothMeshes = [];
     this.clipMats = [];
     this.arrowMats = [];
+    this.toothTips = [];
+    this.fMax = 0;
     this.statorMesh = null;
   }
 
@@ -273,6 +310,23 @@ export class MotorScene {
       this.toothMeshes.push(mk(toothPolygon(d, s), 0.2));
     }
 
+    // tooth-tip tints: thin shells on the gap face of each tooth, coloured by the stator MMF
+    {
+      const sg2 = Math.sign(d.Rt - d.Rs) || 1;
+      const eps = Math.min(0.05, 0.12 * Math.abs(d.Rs - d.Rm));
+      const r0 = d.Rs - sg2 * eps, r1 = d.Rt - sg2 * 0.02;
+      for (let t = 0; t < d.Q; t++) {
+        const c = (t + 0.5) * d.pitch;
+        const poly: Pt[] = [...arc(r0, c - d.aTip, c + d.aTip), ...arc(r1, c + d.aTip, c - d.aTip)];
+        const mat = std(MATERIAL.steel, { roughness: 0.6 });
+        const mesh = new THREE.Mesh(extrude(poly, [], d.L + Math.min(0.8, 0.04 * d.L)), mat); // slightly proud of the end faces
+        mesh.visible = false;
+        mesh.raycast = () => {};
+        this.statorGroup.add(mesh);
+        this.toothTips.push({ mesh, mat });
+      }
+    }
+
     // rotor iron
     const n = Math.max(96, 4 * g.poles);
     const ring = extrude(circle(Math.max(d.Rr, d.Rrb), n), [circle(Math.min(d.Rr, d.Rrb), n)], d.L);
@@ -293,7 +347,9 @@ export class MotorScene {
     const rMag = (d.Rr + d.Rm) / 2;
     const magW = ((g.magnet_arc_ratio * 2 * Math.PI) / g.poles) * rMag;
     for (let k = 0; k < g.poles; k++) {
-      const north = k % 2 === 0;
+      // Magnet 0 is magnetised radially outward (the core's field model). Its face on the air gap
+      // is therefore a north face for an inner rotor and a south face for an outer rotor.
+      const north = (k % 2 === 0) === d.inner;
       const mat = std(north ? MATERIAL.magnetN : MATERIAL.magnetS, { roughness: 0.7 });
       const mesh = new THREE.Mesh(extrude(magnetPolygon(g, k), [], d.L), mat);
       mesh.userData.pick = { kind: "magnet", index: k } satisfies Selection;
@@ -332,18 +388,20 @@ export class MotorScene {
         this.arrowMats.push(am);
         const cone = new THREE.Mesh(arrowGeo.clone(), am);
         cone.scale.setScalar(a.size);
-        // core convention: a sign +1 coil carries positive phase current toward +Z
-        // (toward the viewer of the layout, dot) in slot_in; a.dir is that sense
-        const dir = a.dir.clone().multiplyScalar(c.sign).normalize();
-        const side = new THREE.Vector3().crossVectors(a.normal, dir);
-        cone.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(dir, side, a.normal));
+        // a.dir is the sense of current that flows toward +Z in slot_in (core convention:
+        // that is positive phase current in a sign +1 coil)
+        const quat = (sgn: number) => {
+          const dir = a.dir.clone().multiplyScalar(sgn).normalize();
+          const side = new THREE.Vector3().crossVectors(a.normal, dir);
+          return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(dir, side, a.normal));
+        };
         cone.position.copy(a.pos).addScaledVector(a.normal, 0.06);
         cone.raycast = () => {};
         cone.renderOrder = 3;
         this.coilGroup.add(cone);
-        return cone;
+        return { mesh: cone, qPos: quat(1), qNeg: quat(-1), size: a.size };
       });
-      this.coils.push({ mesh, mat, arrows, coil: c, index: i });
+      this.coils.push({ mesh, mat, arrows, coil: c, index: i, focus: 0, vis: true, dim: false });
     });
     arrowGeo.dispose();
     this.zTop = zTop;
@@ -412,7 +470,6 @@ export class MotorScene {
     this.applyView();
     this.applyStyles();
     if (prev && prev.explode !== view.explode) this.refit();
-    if (view.spin && !prev?.spin) this.invalidate();
     this.invalidate();
   }
 
@@ -440,9 +497,114 @@ export class MotorScene {
     }
   }
 
+  /** Mechanical rotor angle in degrees: slider value plus the running animation. */
+  private rotorAngleDeg(): number {
+    return (this.view?.rotorAngleDeg ?? 0) + THREE.MathUtils.radToDeg(this.spinAngle);
+  }
+
+  setDrive(drive: DriveData | null) {
+    this.drive = drive;
+    this.fMax = 0;
+    this.applyStyles();
+    this.invalidate();
+  }
+
+  private coilCurrents(alphaDeg: number): [number, number, number] {
+    const dr = this.drive!;
+    return [0, 1, 2].map((k) => sampleWave(dr.currents[k], alphaDeg, dr.periodDeg)) as [number, number, number];
+  }
+
+  private mmfAt(i: [number, number, number]): number[] {
+    const inp = this.input!, d = this.dims!;
+    const a = Math.max(1, inp.winding.parallel_paths);
+    return toothMmf(inp.coils ?? [], d.Q, inp.winding.turns_per_coil, { A: i[0] / a, B: i[1] / a, C: i[2] / a });
+  }
+
+  /** Coil glow, current arrows and tooth-tip polarity for the present rotor angle. Cheap: no geometry work. */
+  private applyDrive(now = performance.now()) {
+    const v = this.view, d = this.dims, dr = this.drive;
+    if (!v || !d) return;
+    const on = !!(dr && v.energize && this.coils.length && this.input?.coils);
+    const alpha = this.rotorAngleDeg();
+    const cur: [number, number, number] = on ? this.coilCurrents(alpha) : [0, 0, 0];
+    const pc = PHASE_COLOR[this.theme];
+    const arrowColor = this.theme === "dark" ? "#ffffff" : "#15171b";
+    for (const c of this.coils) {
+      const ph = c.coil.phase as PhaseName;
+      const rel = on ? cur["ABC".indexOf(ph)] / dr!.iMax : 0; // signed, -1..1
+      const mag = Math.min(1, Math.abs(rel));
+      const flow = c.coil.sign * (rel >= 0 ? 1 : -1); // +1: current toward +Z in slot_in
+      const hue = v.colorBy === "phase" ? pc[ph]
+        : on ? (mag < 0.03 ? "#6b7078" : flow > 0 ? DIRECTION_COLOR.pos : DIRECTION_COLOR.neg)
+          : c.coil.sign > 0 ? DIRECTION_COLOR.pos : DIRECTION_COLOR.neg;
+      if (on) {
+        c.mat.color.set(hue).lerp(DARK_COIL, 0.6);
+        c.mat.emissive.set(hue);
+        c.mat.emissiveIntensity = Math.min(1.3, 0.08 + 0.92 * mag + c.focus);
+      } else {
+        c.mat.color.set(hue);
+        c.mat.emissive.set(c.focus ? hue : "#000000");
+        c.mat.emissiveIntensity = c.focus;
+      }
+      for (const a of c.arrows) {
+        const m = a.mesh;
+        (m.material as THREE.MeshBasicMaterial).color.set(arrowColor);
+        if (on) {
+          m.visible = c.vis && !c.dim && mag > 0.06;
+          m.quaternion.copy(flow > 0 ? a.qPos : a.qNeg);
+          m.scale.setScalar(a.size * (0.45 + 0.55 * mag));
+        } else {
+          m.visible = c.vis && !c.dim;
+          m.quaternion.copy(c.coil.sign > 0 ? a.qPos : a.qNeg);
+          m.scale.setScalar(a.size);
+        }
+      }
+    }
+    let F: number[] = [];
+    let lead: number | null = null;
+    if (on) {
+      if (!this.fMax) {
+        const n = dr!.currents[0].length;
+        for (let k = 0; k < n; k += Math.max(1, Math.floor(n / 72))) {
+          const a = (k / n) * dr!.periodDeg;
+          for (const f of this.mmfAt(this.coilCurrents(a))) this.fMax = Math.max(this.fMax, Math.abs(f));
+        }
+        this.fMax = Math.max(this.fMax, 1e-12);
+      }
+      F = this.mmfAt(cur);
+      const pp = d.poles / 2;
+      const [re, im] = toothHarmonic(F, pp);
+      if (Math.hypot(re, im) > 0.02 * this.fMax) {
+        // F ~ cos(pp*(theta - thetaOut)); magnet 0 (outward magnetised) is centred at alpha
+        const e = -THREE.MathUtils.radToDeg(Math.atan2(im, re)) - pp * alpha;
+        lead = ((((e + 180) % 360) + 360) % 360) - 180;
+      }
+    }
+    this.toothTips.forEach((tt, t) => {
+      tt.mesh.visible = on && v.showStator;
+      if (!on) return;
+      const pol = gapPolarity(F[t], d.inner) / this.fMax; // > 0: flux leaves the tooth into the gap
+      const k = Math.min(1, Math.abs(pol));
+      TMP.set(pol >= 0 ? MATERIAL.magnetN : MATERIAL.magnetS);
+      tt.mat.color.set(MATERIAL.steel).lerp(TMP, Math.min(1, 0.15 + 0.85 * k));
+      tt.mat.emissive.copy(TMP);
+      tt.mat.emissiveIntensity = 0.9 * k;
+    });
+    const periodDeg = dr ? dr.periodDeg : 360 / Math.max(1, d.poles / 2);
+    this.anim = {
+      running: !!v.spin, energized: on, rotorAngleDeg: ((alpha % 360) + 360) % 360,
+      thetaEDeg: ((((alpha / periodDeg) % 1) + 1) % 1) * 360,
+      currents: cur, torque: on ? sampleWave(dr!.torque, alpha, dr!.periodDeg) : null, toothMmf: F, leadDeg: lead,
+    };
+    if (!v.spin || now - this.lastEmit > 66) {
+      this.lastEmit = now;
+      this.onAnim?.(this.anim);
+    }
+  }
+
   private applyRotor() {
     const v = this.view, d = this.dims;
-    this.rotorGroup.rotation.z = THREE.MathUtils.degToRad(v?.rotorAngleDeg ?? 0) + this.spinAngle;
+    this.rotorGroup.rotation.z = THREE.MathUtils.degToRad(this.rotorAngleDeg());
     if (v && d) {
       this.rotorGroup.updateMatrixWorld(true);
       this.hideClipped(this.poleLabels, v.showMagnets && v.showLabels && d.poles <= 64);
@@ -548,30 +710,24 @@ export class MotorScene {
     const v = this.view;
     if (!v) return;
     const sel = this.selection, hov = this.hover;
-    const pc = PHASE_COLOR[this.theme];
     const focusCoil = (c: CoilEntry, s: Selection) => !!s && (
       (s.kind === "coil" && s.index === c.index) || (s.kind === "phase" && s.phase === c.coil.phase)
       || (s.kind === "slot" && (c.coil.slot_in === s.index || c.coil.slot_out === s.index))
       || (s.kind === "tooth" && this.isToothCoil(c) && c.coil.slot_in === s.index));
     const anySel = !!sel && this.coils.some((c) => focusCoil(c, sel));
     for (const c of this.coils) {
-      const base = v.colorBy === "phase" ? pc[c.coil.phase as PhaseName] : c.coil.sign > 0 ? DIRECTION_COLOR.pos : DIRECTION_COLOR.neg;
       const isSel = focusCoil(c, sel), isHov = focusCoil(c, hov);
-      c.mat.color.set(base);
-      c.mat.emissive.set(isSel || isHov ? base : "#000000");
-      c.mat.emissiveIntensity = isSel ? 0.55 : isHov ? 0.35 : 0;
+      c.focus = isSel ? 0.55 : isHov ? 0.35 : 0;
       const dim = anySel && !isSel && !isHov;
       if (c.mat.transparent !== dim) c.mat.needsUpdate = true;
       c.mat.transparent = dim;
       c.mat.opacity = dim ? 0.16 : 1;
       c.mat.depthWrite = !dim;
-      const vis = v.showCoils && v.phaseVisible[c.coil.phase as PhaseName];
-      c.mesh.visible = vis;
-      for (const a of c.arrows) {
-        a.visible = vis && !dim;
-        (a.material as THREE.MeshBasicMaterial).color.set(this.theme === "dark" ? "#ffffff" : "#15171b");
-      }
+      c.dim = dim;
+      c.vis = v.showCoils && v.phaseVisible[c.coil.phase as PhaseName];
+      c.mesh.visible = c.vis;
     }
+    this.applyDrive();
     const idx = (s: Selection, kind: "slot" | "tooth" | "magnet") => (s && s.kind === kind ? s.index : -1);
     this.slotMeshes.forEach((m, i) => { m.visible = i === idx(sel, "slot") || i === idx(hov, "slot"); });
     this.toothMeshes.forEach((m, i) => { m.visible = i === idx(sel, "tooth") || i === idx(hov, "tooth"); });

@@ -5,13 +5,16 @@ import { PHASE_COLOR, SERIES } from "../colors";
 import { fmt, si } from "../units";
 import { Segmented } from "../ui";
 import { LineChart } from "../charts/LineChart";
-import { ANGLE_TICKS, Ctl, NumCtl, SimFrame, Tile } from "./common";
+import { ANGLE_TICKS, Ctl, NumCtl, PlayBar, SimFrame, Tile } from "./common";
+import { usePlayhead } from "./playhead";
 import { useResults } from "./resultsStore";
 import type { Waveforms } from "../types";
 
 const PH = ["A", "B", "C"] as const;
 
 export function TorqueTab() {
+  const play = usePlayhead(360, 120, false);
+  const cur = play.playing || play.angle > 0 ? play.angle : undefined;
   const theme = useStore((s) => s.theme);
   const ev = useStore((s) => s.evaluation);
   const c = useResults((s) => s.torque);
@@ -34,6 +37,7 @@ export function TorqueTab() {
           title="Current advance angle gamma in electrical degrees; positive weakens the field" onChange={(v) => set("torque", { gamma: v })} />
         <NumCtl label="Magnet temperature" unit="°C" value={c.Tm} min={-40} max={250} step={10} onChange={(v) => set("torque", { Tm: v })} />
       </div>
+      <PlayBar play={play} testId="torque-play" />
       <SimFrame state={state}>{(w) => {
         const em = w.torque_Nm.map((t, i) => t - w.torque_cogging_Nm[i]);
         const emMean = em.reduce((a, b) => a + b, 0) / Math.max(1, em.length);
@@ -46,17 +50,17 @@ export function TorqueTab() {
               {ev && <Tile id="torque-kt" label="Kt" value={fmt(ev.parameters.kt_Nm_per_Apeak, 3)} unit="N·m/A" sub="per amp peak, sine drive, 20 °C" />}
             </div>
             <LineChart testId="chart-torque" title="Torque over one electrical period" subtitle="Electromagnetic torque plus cogging; the scale is zoomed on the ripple"
-              x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Torque (N·m)" yUnit="N·m"
+              cursorX={cur} x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Torque (N·m)" yUnit="N·m"
               series={[{ name: "Torque", color: SERIES[theme][0], y: w.torque_Nm }]} refLines={[{ y: w.torque_mean_Nm, label: "Mean" }]} />
             <LineChart testId="chart-torque-ripple" title="Where the ripple comes from" height={200}
               subtitle="Current and back-EMF harmonics versus cogging, each about its own mean"
-              x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Torque (mN·m)" yUnit="mN·m" zeroLine
+              cursorX={cur} x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Torque (mN·m)" yUnit="mN·m" zeroLine
               series={[
                 { name: "Electromagnetic ripple", color: SERIES[theme][0], y: em.map((v) => (v - emMean) * 1e3) },
                 { name: "Cogging (estimate)", color: SERIES[theme][1], y: w.torque_cogging_Nm.map((v) => v * 1e3) },
               ]} />
             <LineChart testId="chart-currents" title="Phase currents" height={200}
-              x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Current (A)" yUnit="A" zeroLine
+              cursorX={cur} x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Current (A)" yUnit="A" zeroLine
               series={PH.map((n, i) => ({ name: `Phase ${n}`, color: pc[n], y: w.phase_current_A[i] }))}
               note={w.mode === "six_step" ? "Ideal 120° blocks; real commutation has finite rise time." : undefined} />
             <LineChart testId="chart-cogging" title="Cogging torque over one cogging period" height={200}

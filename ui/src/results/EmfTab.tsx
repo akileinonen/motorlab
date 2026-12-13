@@ -5,13 +5,16 @@ import { PHASE_COLOR, SERIES } from "../colors";
 import { fmt, pct } from "../units";
 import { LineChart } from "../charts/LineChart";
 import { BarChart } from "../charts/BarChart";
-import { ANGLE_TICKS, NumCtl, SimFrame, Tile } from "./common";
+import { ANGLE_TICKS, NumCtl, PlayBar, SimFrame, Tile } from "./common";
+import { usePlayhead } from "./playhead";
 import { useResults } from "./resultsStore";
 import type { Waveforms } from "../types";
 
 const PH = ["A", "B", "C"] as const;
 
 export function EmfTab() {
+  const play = usePlayhead(360, 120, false);
+  const cur = play.playing || play.angle > 0 ? play.angle : undefined;
   const theme = useStore((s) => s.theme);
   const ev = useStore((s) => s.evaluation);
   const c = useResults((s) => s.emf);
@@ -26,6 +29,7 @@ export function EmfTab() {
         <NumCtl label="Magnet temperature" unit="°C" value={c.Tm} min={-40} max={250} step={10} onChange={(v) => set("emf", { Tm: v })} />
         <span className="hint">Open circuit: the voltage the spinning magnets induce with no current.</span>
       </div>
+      <PlayBar play={play} testId="emf-play" />
       <SimFrame state={state}>{(w) => {
         const h = w.emf_harmonics;
         const idx = h.order.map((_, i) => i).filter((i) => h.order[i] > 1 && h.order[i] <= 25 && (h.phase_rel[i] > 1e-4 || h.line_rel[i] > 1e-4));
@@ -40,11 +44,11 @@ export function EmfTab() {
               {ev && <Tile id="emf-kv" label="Kv" value={fmt(ev.parameters.kv_rpm_per_V, 3)} unit="rpm/V" sub="at 20 °C" />}
             </div>
             <LineChart testId="chart-emf-phase" title="Phase back-EMF" subtitle={`One electrical period at ${fmt(w.speed_rpm)} rpm`}
-              x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Voltage (V)" yUnit="V" zeroLine
+              cursorX={cur} x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Voltage (V)" yUnit="V" zeroLine
               series={PH.map((n, i) => ({ name: `Phase ${n}`, color: pc[n], y: w.emf_phase_V[i] }))} />
             <LineChart testId="chart-emf-line" title={w.emf_line_labels[0] === "A" ? "Back-EMF at the terminals (delta)" : "Line-to-line back-EMF"}
               subtitle="What a scope shows between two motor leads"
-              x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Voltage (V)" yUnit="V" zeroLine
+              cursorX={cur} x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Voltage (V)" yUnit="V" zeroLine
               series={w.emf_line_labels.map((n, i) => ({ name: n, color: pc[PH[i]], y: w.emf_line_V[i] }))} />
             {idx.length > 0 && (
               <BarChart testId="chart-emf-harmonics" title="Back-EMF harmonics" subtitle="Relative to the fundamental, which is left out"
@@ -55,7 +59,7 @@ export function EmfTab() {
                 ]} />
             )}
             <LineChart testId="chart-flux-linkage" title="Magnet flux linkage" height={190}
-              x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Flux linkage (mWb)" yUnit="mWb" zeroLine
+              cursorX={cur} x={w.theta_e_deg} xDomain={[0, 360]} xTicks={ANGLE_TICKS} xLabel="Electrical angle (deg)" xUnit="° electrical" yLabel="Flux linkage (mWb)" yUnit="mWb" zeroLine
               series={PH.map((n, i) => ({ name: `Phase ${n}`, color: pc[n], y: w.flux_linkage_Wb[i].map((v) => v * 1e3) }))} />
           </>
         );

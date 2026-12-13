@@ -27,6 +27,8 @@ export interface ViewOptions {
   sectionCut: boolean; // cut the model in half to show the cross-section
   rotorAngleDeg: number; // mechanical
   spin: boolean; // animate the rotor
+  energize: boolean; // while showing/animating: drive the coils with phase currents, show the stator field
+  animSpeed: number; // animation speed multiplier (1 = default)
   camera: "iso" | "front" | "side"; // preset requested by the toolbar
   cameraNonce: number; // bump to re-apply the preset
 }
@@ -79,7 +81,7 @@ const LS_THEME = "motorlab.theme";
 export const defaultView: ViewOptions = {
   showStator: true, showRotor: true, showMagnets: true, showCoils: true, showLabels: true, showAxes: false,
   phaseVisible: { A: true, B: true, C: true }, colorBy: "phase",
-  explode: 0, sectionCut: false, rotorAngleDeg: 0, spin: false, camera: "iso", cameraNonce: 0,
+  explode: 0, sectionCut: false, rotorAngleDeg: 0, spin: false, energize: true, animSpeed: 1, camera: "iso", cameraNonce: 0,
 };
 
 let timer: ReturnType<typeof setTimeout> | undefined;

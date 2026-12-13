@@ -31,6 +31,8 @@ export interface LineChartProps {
   markers?: { x: number; y: number; label: string }[];
   digits?: number;
   note?: React.ReactNode;
+  /** Playhead: a vertical cursor at this x with a dot on every visible series. */
+  cursorX?: number;
 }
 
 const M0 = { top: 10, right: 14, bottom: 38, left: 50 };
@@ -141,6 +143,24 @@ export function LineChart(p: LineChartProps) {
                   textAnchor={X(m.x) > M.left + iw * 0.7 ? "end" : "start"}>{m.label}</text>
               </g>
             ))}
+            {p.cursorX !== undefined && p.cursorX >= sc.xd[0] && p.cursorX <= sc.xd[1] && (() => {
+              const cxp = X(p.cursorX);
+              // linear interpolation between the neighbouring samples
+              let i1 = p.x.findIndex((v) => v >= (p.cursorX as number));
+              if (i1 < 0) i1 = p.x.length - 1;
+              const i0 = Math.max(0, i1 - 1);
+              const w = i1 === i0 ? 0 : ((p.cursorX as number) - p.x[i0]) / (p.x[i1] - p.x[i0] || 1);
+              return (
+                <g data-testid="chart-cursor" pointerEvents="none">
+                  <line x1={cxp} x2={cxp} y1={M.top} y2={M.top + ih} stroke="var(--text-primary)" strokeWidth={1.5} />
+                  {visible.map((s) => {
+                    const a = s.y[i0], b = s.y[i1];
+                    if (a === null || b === null) return null;
+                    return <circle key={s.name} cx={cxp} cy={Y(a * (1 - w) + b * w)} r={4.5} fill={s.color} stroke="var(--surface-1)" strokeWidth={2} />;
+                  })}
+                </g>
+              );
+            })()}
             {hx !== null && hover !== null && (
               <g>
                 <line className="chart-crosshair" x1={hx} x2={hx} y1={M.top} y2={M.top + ih} />

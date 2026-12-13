@@ -67,7 +67,7 @@ within 2 % for 8 of 11; the outliers are designs with a yoke above 1.9 T
 | Phase resistance | 3-10 % | depends on how tightly the end turns are wound |
 | Synchronous inductance | about 10 % low vs 2-D FEM | end-turn part is a rough estimate |
 | Tooth / yoke flux density | about 10 % high in teeth | slot leakage relieves the teeth in reality |
-| Cogging torque | about 5 % for unsaturated iron | exact ideal-iron solution; saturation can change it 2-4x either way, use nonlinear FEM then |
+| Cogging torque | about 5 % for unsaturated iron | exact ideal-iron solution; saturation can change it 2-4x either way (nonlinear FEM vs ideal iron: 0.80x on the example inrunner at tooth-tip flux ratio 1.04, 0.44x on the example outrunner at 1.95, 2.9x on an optimised 12s14p outrunner at 2.8; widening the slot opening does not reproduce this). `evaluate` reports `cogging_ripple_reliable` = false and a warning when the tips or teeth saturate; use `motorlab fem` then |
 | Torque ripple | indicative | EMF harmonics x ideal currents + ideal-iron cogging |
 | Iron loss | 20-40 % | build factor 1.6 is typical, measure if it matters |
 | Magnet eddy loss | about 30-50 % | closed-form slab and skin formulas are exact (tested against the diffusion solution); the slot-ripple field driving the no-load part is within 6 % of a refined FEM (tests/core/test_rotor_losses.py); 3-D end paths are approximated |

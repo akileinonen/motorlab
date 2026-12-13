@@ -271,12 +271,62 @@ class SPMMachine:
         self._sat_cache[key] = s
         return s
 
+    def _slotted_psi_reference(self):
+        """Exact slotted open-circuit flux linkage at 20 C (ideal iron), as harmonics.
+
+        The subdomain model gives psi_ph(alpha) over one electrical period; an
+        FFT turns it into coefficients for the odd harmonics k = n p.
+        """
+        if "_psi_ref" not in self.__dict__:
+            N = 256
+            alpha = 2 * pi * np.arange(N) / (N * self.p)
+            psi = self.subdomain(20.0).flux_linkage(alpha)                 # (3, N)
+            H = np.fft.fft(psi, axis=1)
+            n = 2 * np.arange(min(self.n_harm, N // 4)) + 1
+            self.__dict__["_psi_ref"] = (n * self.p, 2.0 * np.conj(H[:, n]) / N)
+        return self.__dict__["_psi_ref"]
+
+    def _tip_flux_ratio(self, T_magnet: float) -> float:
+        """Flux ratio caused by the widened effective slot opening (tip saturation)."""
+        kc = self.tip_saturation(T_magnet)["carter"]
+        if kc == self.carter:
+            return 1.0
+        g = self.geom
+        B = []
+        for c in (self.carter, kc):
+            R = g.R_m + g.sgn * (g.airgap + (c - 1.0) * self.g_eff)
+            f = slotless_field(R, g.R_m, g.R_r, g.p, 1.0, self.magnet.mu_r,
+                               g.magnet_arc_ratio, g.magnetization, 1)
+            B.append(abs(R * f.Br(R)[0]))
+        return B[1] / B[0]
+
     def psi_coefficients(self, T_magnet: float = 20.0):
-        """Complex coefficients Psi[ph, i]: psi_ph(alpha) = Re sum_i Psi exp(-j k_i alpha)."""
+        """Complex coefficients Psi[ph, i]: psi_ph(alpha) = Re sum_i Psi exp(-j k_i alpha).
+
+        Slotting is exact (subdomain model, ideal iron, solved once at 20 C).
+        The field is linear in the remanence, so other temperatures scale with
+        Br(T)/Br(20); tip saturation and the iron MMF drop enter as scalar flux
+        factors, skew as the usual per-harmonic factor.
+        """
+        key = round(T_magnet, 3)
+        cache = self.__dict__.setdefault("_psi_cache", {})
+        if key not in cache:
+            k, Psi = self._slotted_psi_reference()
+            scale = self.magnet.Br(T_magnet) / self.magnet.Br(20.0)
+            if self.saturation:
+                scale *= self.saturation_factor(T_magnet) * self._tip_flux_ratio(T_magnet)
+            cache[key] = (k, Psi * scale * self._skew_factor(k))
+        return cache[key]
+
+    def psi_coefficients_carter(self, T_magnet: float = 20.0):
+        """Same as :meth:`psi_coefficients` but from the Carter-corrected slotless field.
+
+            psi_ph = -(N_c/a) L R Re sum_k (j B_k / k) conj(S[ph, k]) exp(-j k alpha)
+
+        Kept as a cross-check; it is 0-4 % low depending on the slot/pole combination.
+        """
         k, RB = self._RB(T_magnet)
         S = self.winding.harmonic_sum(k)                     # (3, n)
-        # right-handed coil convention (psi = L (A_go - A_return)): flux through a
-        # coil is counted positive when directed radially inward, hence the minus
         Psi = -self.turns_eff * self.geom.stack_length * (1j * RB / k) * np.conj(S)
         return k, Psi
 
@@ -545,13 +595,47 @@ class SPMMachine:
     # ------------------------------------------------------------------
     # demagnetisation
     # ------------------------------------------------------------------
-    def demag_check(self, i_peak: float, T_magnet: float) -> dict:
-        """Worst-case magnet flux density with the armature field fully opposing.
+    def armature_field_peak(self, i_peak: float, r: float | None = None) -> float:
+        """Peak radial flux density of the armature field at radius r [T], all space harmonics.
 
-        Uses the minimum open-circuit flux density at mid magnet thickness
-        (central 85 % of the pole arc; magnet corners see lower values and
-        are usually allowed to demagnetise slightly) minus the fundamental
-        armature field.  Compare with the knee of the B-H curve at temperature.
+        Tooth-coil windings have strong sub- and super-harmonics, so the peak
+        is well above the working-harmonic amplitude.  The field of harmonic
+        nu at radius r follows from the bore value by
+        (R_s/r) [(r/R_r)^nu + (r/R_r)^-nu] / [(R_s/R_r)^nu + (R_s/R_r)^-nu].
+        The maximum is taken over position and over the current phase angle.
+        """
+        g = self.geom
+        r = 0.5 * (g.R_m + g.R_r) if r is None else r
+        nu = np.arange(1, 12 * g.slots + 1)
+        S = self.winding.harmonic_sum(nu)
+        Gn = self._gap_function(nu.astype(float)) * self._slot_opening_factor(nu)
+        Rr_eff = g.R_s - g.sgn * (self.carter * g.airgap + g.magnet_thickness / self.magnet.mu_r)
+        x, xs = r / Rr_eff, g.R_s / Rr_eff
+        lx, lxs = np.log(x), np.log(xs)
+        # ratio of cosh(nu ln x) / cosh(nu ln xs), overflow-safe
+        decay = (g.R_s / r) * np.exp(nu * (abs(lx) - abs(lxs))) * (1 + np.exp(-2 * nu * abs(lx))) \
+            / (1 + np.exp(-2 * nu * abs(lxs)))
+        i_ph = i_peak / (sqrt(3) if self._delta else 1.0)
+        amp = MU0 * self.turns_eff / (pi * g.R_s) * Gn * decay
+        theta = np.linspace(0, 2 * pi, 2048, endpoint=False)
+        E = np.exp(1j * np.outer(theta, nu))
+        peak = 0.0
+        for wt in np.linspace(0, pi, 24, endpoint=False):
+            cur = i_ph * np.cos(wt - 2 * pi * np.arange(3) / 3)
+            # A_nu is in phase with the current sheet and B_r = (1/r) dA/dtheta, hence the factor j
+            B = (E @ (1j * amp * (cur @ S))).real
+            peak = max(peak, float(np.abs(B).max()))
+        return peak
+
+    def demag_check(self, i_peak: float, T_magnet: float) -> dict:
+        """Worst-case magnet flux density with the armature field opposing.
+
+        Minimum open-circuit flux density at mid magnet thickness (central
+        85 % of the pole arc; magnet corners see lower values and are usually
+        allowed to demagnetise slightly) minus the peak armature field at the
+        same radius including all space harmonics, assuming the worst
+        alignment (as in a fault).  Compare with the knee of the B-H curve at
+        temperature.
         """
         g = self.geom
         f = self.field(T_magnet)
@@ -559,12 +643,12 @@ class SPMMachine:
         r_mid = 0.5 * (g.R_m + g.R_r)
         Bm = np.cos(np.outer(th, f.k)) @ f.Br_magnet(r_mid)
         B_oc_min = float(Bm.min())
-        B_arm = self.armature_gap_flux_density(i_peak)
+        B_arm = self.armature_field_peak(i_peak, r_mid)
         B_min = B_oc_min - B_arm
         knee = self.magnet.B_knee(T_magnet)
         return {"B_magnet_min": B_min, "B_magnet_open_circuit_min": B_oc_min,
-                "B_armature": B_arm, "B_knee": knee, "margin_T": B_min - knee,
-                "safe": bool(B_min > knee)}
+                "B_armature": B_arm, "B_armature_fundamental": self.armature_gap_flux_density(i_peak),
+                "B_knee": knee, "margin_T": B_min - knee, "safe": bool(B_min > knee)}
 
     # ------------------------------------------------------------------
     # torque waveforms

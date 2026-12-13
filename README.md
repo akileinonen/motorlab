@@ -32,6 +32,24 @@ r = motorlab.evaluate(d)          # dict: continuous_torque_Nm, op_efficiency, B
 Every CLI command prints JSON; exit code 2 plus `{"error", "message"}` means the
 design could not be built (geometry does not fit, winding impossible).
 
+## Optimizing a design
+
+`motorlab.opt` turns requirements into ranked, hand-windable designs: JSON study specifications,
+six validated optimizers (Bayesian, differential evolution, CMA-ES, SLSQP, NSGA-II, sampling),
+reproducible study records, and the same tools as Python calls, CLI and an MCP server for LLM agents.
+
+```bash
+motorlab opt spec_from_requirements torque_Nm=0.6 speed_rpm=600 v_dc=24 \
+        max_outer_diameter_mm=63 name=demo > demo.json
+motorlab opt create_study --file demo.json
+motorlab opt run study=demo algorithm=nsga2 budget=800
+motorlab opt results study=demo top=5
+motorlab opt export_design study=demo candidate=1 path=best.json
+claude mcp add motorlab -- python -m motorlab.opt.mcp_server      # for an LLM agent
+```
+
+See [docs/OPTIMIZATION.md](docs/OPTIMIZATION.md).
+
 ## Design file
 
 SI units throughout (metres, amps, volts, tesla, kg, seconds; temperatures in C).

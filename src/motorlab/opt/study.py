@@ -227,7 +227,7 @@ class Study:
         if run_id is None:
             return dirs[-1]
         for d in dirs:
-            if d.name == run_id or d.name.split("_")[0] == str(run_id):
+            if d.name == str(run_id) or d.name.split("_")[0].lstrip("0") == str(run_id).lstrip("0"):
                 return d
         raise FileNotFoundError(f"no run {run_id!r} in study {self.name!r}; "
                                 f"runs: {[d.name for d in dirs]}")

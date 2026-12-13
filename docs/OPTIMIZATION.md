@@ -184,8 +184,10 @@ Known weak spots, stated plainly: `nsga2` is poor on g06-like thin feasible regi
 `tests/opt/test_motor.py` checks that the problem layer adds nothing wrong: metrics equal a direct
 `motorlab.evaluate` of the built design, every derived metric is recomputed by hand, the envelope
 stays fixed under the ratio parametrisation, a one-point duty cycle equals the operating point, and
-(slow test) `bayes`, `de` and `cmaes` land on the optimum of a dense brute-force grid of a
-two-variable motor problem.
+(slow test) the optimizers are compared with a dense 17 × 17 brute-force grid of a two-variable,
+constrained motor problem (continuous torque against magnet thickness and tooth width): the best
+grid point gives 1.0706 N m, and `bayes` (45 evaluations), `gradient` (60), `cmaes` (150) and
+`de` (300) all end between 1.0709 and 1.0717 N m, with the tooth flux-density limit active.
 
 ## Study records and reproducibility
 

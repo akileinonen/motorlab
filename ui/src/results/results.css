@@ -1,0 +1,24 @@
+.results { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
+.results > * { min-width: 0; }
+.results .stat .value { font-variant-numeric: normal; white-space: nowrap; }
+.results .stat .value small { font-size: 12px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
+.results .stat { min-width: 0; }
+.results h3 { font-size: 13px; margin-bottom: 8px; }
+.ctl-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
+.ctl { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); white-space: nowrap; }
+.ctl input.num { width: 78px; background: var(--surface-1); }
+.ctl .u { color: var(--text-muted); font-size: 12px; }
+.sim-frame { display: grid; gap: 12px; position: relative; transition: opacity 0.15s; min-width: 0; }
+.sim-frame.loading { opacity: 0.55; }
+.sim-busy { position: absolute; right: 4px; top: -4px; z-index: 3; display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: 12px; background: var(--surface-1); padding: 2px 6px; border-radius: 10px; border: 1px solid var(--border); }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; min-width: 0; }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.status { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.status .ico { display: inline-flex; width: 16px; height: 16px; border-radius: 50%; align-items: center; justify-content: center; font-size: 11px; color: #fff; flex: none; }
+.status.good .ico { background: var(--good); } .status.warning .ico { background: var(--warning); color: #191919; }
+.status.serious .ico { background: var(--serious); color: #191919; } .status.critical .ico { background: var(--critical); }
+.identity { color: var(--text-secondary); }
+.identity b { color: var(--text-primary); font-weight: 600; }
+.transport .scrub { flex: 1 1 160px; min-width: 140px; }
+.transport .scrub input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--accent); }
+.transport .num { color: var(--text-primary); font-variant-numeric: tabular-nums; display: inline-block; min-width: 3.2em; text-align: right; }

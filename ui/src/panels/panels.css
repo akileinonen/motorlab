@@ -1,0 +1,36 @@
+.param-panel { container-type: inline-size; display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.param-status { padding: 10px 12px; display: grid; gap: 6px; border-bottom: 1px solid var(--border); }
+.param-identity { font-weight: 600; }
+.param-panel .derived-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; display: grid; gap: 3px; transition: opacity 0.15s; }
+.param-panel .derived-box.dimmed { opacity: 0.45; }
+.param-panel .derived { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.param-panel .derived .k { color: var(--text-secondary); }
+.param-panel .derived .v { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.param-panel .derived .v .st { margin-right: 4px; font-weight: 700; }
+.param-panel .derived .v.good .st { color: var(--good-text); }
+.param-panel .derived .v.warning .st { color: var(--warning-text); }
+.param-panel .derived .v.critical .st { color: var(--critical-text); }
+.param-panel .auto { display: inline-flex; align-items: center; gap: 2px; color: var(--text-secondary); font-size: 11.5px; flex: none; cursor: pointer; }
+.param-panel .field .control .segmented { width: 100%; }
+.param-panel .field .control .segmented button { flex: 1; padding: 4px 4px; }
+.fill-meter { display: grid; gap: 3px; }
+.fill-meter .bar { position: relative; height: 10px; background: var(--surface-3); border-radius: 5px; overflow: visible; }
+.fill-meter .bar > .val { height: 100%; border-radius: 5px; background: var(--accent); max-width: 100%; }
+.fill-meter .bar > .val.warning { background: var(--warning); }
+.fill-meter .bar > .val.critical { background: var(--critical); }
+.fill-meter .bar > .limit { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-primary); }
+.fill-meter .cap { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
+.fill-meter .cap b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.combo-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.combo-wrap table.data td, .combo-wrap table.data th { padding: 3px 6px; font-size: 12px; }
+.combo-wrap table.data th { background: var(--surface-2); cursor: default; }
+.combo-wrap table.data th.sortable { cursor: pointer; }
+.combo-wrap tbody tr { cursor: pointer; }
+.combo-wrap tbody tr:hover td { background: var(--surface-3); }
+.combo-wrap tbody tr.current td { background: var(--surface-3); font-weight: 700; }
+.subdetails > summary { cursor: pointer; color: var(--text-secondary); padding: 2px 0; }
+.subdetails[open] > summary { margin-bottom: 6px; }
+.param-panel .field { grid-template-columns: minmax(0, 1fr) 190px; }
+@container (max-width: 310px) { .param-panel .field { grid-template-columns: minmax(0, 1fr); gap: 2px; } .param-panel .field > label { font-size: 12px; } }
+.param-panel .field .unit { width: 40px; white-space: nowrap; overflow: hidden; }
+.combo-wrap table.data td, .combo-wrap table.data th { padding: 3px 5px; white-space: nowrap; }

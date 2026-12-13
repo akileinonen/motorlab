@@ -1,0 +1,404 @@
+// Data contract between the UI and the Python bridge (ui/server/api.py).
+// The design document uses SI units (metres, radians unless the name says
+// otherwise) and mirrors the core dataclasses field for field.
+
+export type RotorType = "inner" | "outer";
+export type PhaseName = "A" | "B" | "C";
+
+export interface Geometry {
+  slots: number;
+  poles: number;
+  stator_gap_radius: number;
+  airgap: number;
+  magnet_thickness: number;
+  stack_length: number;
+  tooth_width: number;
+  slot_depth: number;
+  stator_yoke: number;
+  rotor_yoke: number;
+  slot_opening: number;
+  tooth_tip_height: number;
+  magnet_arc_ratio: number;
+  rotor_type: RotorType;
+  magnetization: "radial" | "parallel";
+  skew_deg: number;
+}
+
+export interface WindingSpec {
+  turns_per_coil: number;
+  wire_diameter: number;
+  strands: number;
+  parallel_paths: number;
+  connection: "star" | "delta";
+  layers: 1 | 2;
+  coil_span: number | null;
+  slot_liner: number;
+  end_extension: number;
+  insulation_grade: number;
+}
+
+export interface Drive {
+  v_dc: number;
+  i_max: number;
+  control: "sine" | "six_step";
+  modulation: number;
+  field_weakening: boolean;
+}
+
+export interface Thermal {
+  ambient: number;
+  h_conv: number;
+  cooling_area: number | null;
+  k_winding: number;
+  k_liner: number;
+  h_contact: number;
+  h_end_winding: number | null;
+  T_winding_max: number;
+  magnet_coupling: number;
+  iron_loss_factor: number;
+  bearing_friction: number | null;
+  windage_cf: number;
+}
+
+export interface Design {
+  machine_type: "spm";
+  geometry: Geometry;
+  winding: WindingSpec;
+  magnet: string;
+  steel: string;
+  rotor_steel: string;
+  drive: Drive;
+  thermal: Thermal;
+  /** Optional rotor construction (affects rotor eddy losses); passed through to the core untouched. */
+  rotor?: { back_iron?: "solid" | "laminated"; magnet_segments_circumferential?: number; magnet_segments_axial?: number; [k: string]: unknown };
+}
+
+export interface Radii {
+  R_rotor_back: number;
+  R_r: number;
+  R_m: number;
+  R_s: number;
+  R_slot_top: number;
+  R_slot_bottom: number;
+  R_stator_back: number;
+  outer_radius: number;
+}
+
+/** One coil: go side in slot_in, return side in slot_out. Slot s is centred at
+ *  mechanical angle 360*s/Qs deg; tooth s sits between slot s and s+1.
+ *  sign +1 = positive phase current flows counter-clockwise seen from the air gap. */
+export interface Coil {
+  phase: PhaseName;
+  sign: 1 | -1;
+  slot_in: number;
+  slot_out: number;
+}
+
+export interface WindingInfo {
+  slots: number;
+  poles: number;
+  layers: number;
+  coil_span_slots: number;
+  slots_per_pole_per_phase: number;
+  concentrated: boolean;
+  winding_factor_fundamental: number;
+  winding_factors_electrical: Record<string, number>;
+  coils_per_phase: number;
+  valid_parallel_paths: number[];
+  cogging_periods_per_rev: number;
+  force_symmetry_gcd: number;
+  unbalanced_magnetic_pull: boolean;
+  periodicity: number;
+  harmonic_leakage_factor: number;
+  slot_layout: string;
+  tooth_layout: string | null;
+  coils: Coil[];
+}
+
+export interface PlanStep {
+  coil: number; // index into WindingInfo.coils
+  tooth: number | null; // tooth index for tooth-wound coils
+  slot_in: number;
+  slot_out: number;
+  sign: 1 | -1;
+  direction: "CCW" | "CW";
+  turns: number;
+  order: number; // 1-based position in the series chain of its path
+}
+
+export interface WindingPlan {
+  concentrated: boolean;
+  layers: number;
+  coil_span_slots: number;
+  parallel_paths: number;
+  connection: "star" | "delta";
+  turns_per_coil: number;
+  strands_in_hand: number;
+  wire_diameter_mm: number;
+  insulated_diameter_mm: number;
+  mean_turn_length_mm: number;
+  wire_length_per_coil_m: number;
+  wire_length_per_phase_m: number;
+  wire_length_total_m: number;
+  direction_convention: string;
+  phases: { phase: PhaseName; paths: { path: number; coils: PlanStep[] }[] }[];
+}
+
+export interface Warning {
+  level: "warning" | "error" | "info";
+  code: string;
+  message: string;
+}
+
+export interface IronFlux {
+  saturation_factor: number;
+  B_tooth: number;
+  B_stator_yoke: number;
+  B_rotor_yoke: number;
+  B_gap_fund: number;
+  B_gap_mean_over_magnet: number;
+  flux_per_pole: number;
+}
+
+export interface Evaluation {
+  design: Design;
+  radii: Radii;
+  geometry_derived: Record<string, number>;
+  winding: WindingInfo;
+  plan: WindingPlan;
+  parameters: {
+    pole_pairs: number;
+    psi_m_Wb: number;
+    R_phase_ohm: number;
+    R_line_line_ohm: number;
+    L_sync_H: number;
+    L_line_line_H: number;
+    electrical_time_constant_ms: number;
+    ke_line_peak_Vs_per_rad: number;
+    kv_rpm_per_V: number;
+    kt_Nm_per_Apeak: number;
+    kt_Nm_per_Arms: number;
+    motor_constant_Nm_per_sqrtW: number;
+    characteristic_current_A: number;
+    inductance_breakdown_phase_H: Record<string, number>;
+    carter_coefficient: number;
+    series_turns_per_phase: number;
+    winding_factor: number;
+    [k: string]: unknown;
+  };
+  fill: {
+    copper_fill: number;
+    insulated_fill: number;
+    conductors_per_slot: number;
+    slot_area_mm2: number;
+    slot_liner_area_mm2: number;
+  };
+  masses_kg: Record<string, number>;
+  rotor_inertia_kgm2: number;
+  iron: IronFlux;
+  cogging_peak_Nm: number;
+  drive: { v_max_phase_peak_V: number; no_load_speed_rpm: number };
+  warnings: Warning[];
+}
+
+export interface Waveforms {
+  speed_rpm: number;
+  i_peak_A: number;
+  mode: "sine" | "six_step";
+  gamma_deg: number;
+  T_magnet_C: number;
+  theta_e_deg: number[];
+  rotor_angle_deg: number[];
+  emf_phase_V: number[][]; // [3][n]
+  emf_line_V: number[][]; // [3][n]
+  emf_line_labels: string[];
+  flux_linkage_Wb: number[][];
+  phase_current_A: number[][];
+  torque_Nm: number[];
+  torque_cogging_Nm: number[];
+  torque_mean_Nm: number;
+  torque_ripple_pp_Nm: number;
+  torque_ripple_pct: number | null;
+  emf_harmonics: {
+    order: number[];
+    phase_rel: number[];
+    line_rel: number[];
+    thd_phase: number;
+    thd_line: number;
+  };
+  emf_phase_peak_V: number;
+  emf_line_peak_V: number;
+  emf_line_rms_V: number;
+  cogging: {
+    rotor_angle_deg: number[];
+    torque_Nm: number[];
+    period_deg: number;
+    peak_Nm: number;
+    note: string;
+  };
+}
+
+export interface FieldResult {
+  model: string;
+  rotor_angle_deg: number;
+  T_magnet_C: number;
+  saturation_factor: number;
+  theta_deg: number[]; // [n_theta], mechanical, stator frame
+  gap: { radius_m: number; Br_T: number[]; Bt_T: number[]; Br_fundamental_T: number; Br_peak_T: number };
+  harmonics: { order_electrical: number[]; Br_T: number[] };
+  /** Polar grid from the rotor iron surface (R_r) to the stator surface. Arrays are [n_r][n_theta]. */
+  map: {
+    r_m: number[];
+    Br_T: number[][];
+    Bt_T: number[][];
+    Bmag_T: number[][];
+    R_r: number;
+    R_m: number;
+    R_s_eff: number;
+    R_s: number;
+  };
+  iron: IronFlux;
+}
+
+export interface Losses {
+  copper_dc: number;
+  copper_ac: number;
+  iron: number;
+  magnet: number;
+  rotor_iron: number;
+  mechanical: number;
+  total: number;
+}
+
+export interface OperatingPoint {
+  speed_rpm: number;
+  torque_Nm: number;
+  torque_em_Nm: number;
+  power_out_W: number;
+  power_in_W: number;
+  efficiency: number;
+  i_d_A: number;
+  i_q_A: number;
+  i_peak_A: number;
+  i_rms_A: number;
+  v_peak_phase_V: number;
+  v_limit_V: number;
+  power_factor: number;
+  frequency_Hz: number;
+  current_density_A_per_mm2: number;
+  losses_W: Losses;
+  feasible: boolean;
+  limit: string | null;
+  T_winding_C: number;
+  T_magnet_C: number;
+  T_stator_C?: number;
+  thermal_ok?: boolean;
+  demag: {
+    B_magnet_min: number;
+    B_magnet_open_circuit_min: number;
+    B_armature: number;
+    B_knee: number;
+    margin_T: number;
+    safe: boolean;
+  };
+  thermal_network: Record<string, number>;
+  limits: { T_winding_max_C: number; T_magnet_max_C: number; i_max_A: number; v_max_V: number };
+}
+
+export interface EfficiencyMap {
+  speed_rpm: number[]; // [n_speed]
+  torque_Nm: number[]; // [n_torque]
+  efficiency: (number | null)[][]; // [n_torque][n_speed], null = infeasible
+  loss_W: (number | null)[][];
+  power_W: (number | null)[][];
+  envelope_torque_Nm: number[]; // max torque at each speed
+  envelope_power_W: number[];
+  peak_efficiency: number | null;
+  peak_efficiency_at: { speed_rpm: number; torque_Nm: number };
+  T_winding_C: number;
+  T_magnet_C: number;
+  no_load_speed_rpm: number;
+}
+
+export interface Catalog {
+  api_version: number;
+  magnets: Record<string, { name: string; Br_20: number; mu_r: number; Hcj_20: number; T_max: number; density: number; [k: string]: unknown }>;
+  steels: Record<string, { name: string; thickness: number; density: number; [k: string]: unknown }>;
+  wire_sizes_mm: { metric: number[]; awg: number[] };
+  presets: { name: string; description: string; design: Design }[];
+  default_design: Design;
+}
+
+export interface ComboRow {
+  slots: number;
+  poles: number;
+  q: number;
+  coil_span: number;
+  kw1: number;
+  cogging_periods_per_rev: number;
+  force_symmetry_gcd: number;
+  unbalanced_magnetic_pull: boolean;
+  harmonic_leakage_factor: number;
+  max_parallel_paths: number;
+}
+
+/** One FEM solution resampled on an n x n grid (see ui/server/api.py fem_field). */
+export interface FemField {
+  model: string;
+  mode: "open" | "load" | "armature";
+  rotor_angle_deg: number;
+  gamma_deg: number;
+  i_peak_A: number;
+  currents_A: number[]; // phase-winding currents [A, B, C]
+  torque_Nm: number;
+  flux_linkage_Wb: number[];
+  converged: boolean;
+  solve_time_s: number;
+  n: number; // grid is n x n, row 0 at the top (y = +extent), x to the right
+  extent_m: number; // grid spans [-extent, +extent] in x and y
+  outer_radius_m: number;
+  b_scale_T: number; // bmag byte 255 = this many tesla (fixed, so frames compare)
+  b_max_T: number;
+  a_min: number; // a uint16 0 = a_min, 65535 = a_max  [Wb/m]
+  a_max: number;
+  bmag: string; // base64 uint8[n*n]
+  a: string; // base64 little-endian uint16[n*n]; contour lines of A are flux lines
+  region: string; // base64 uint8[n*n]; 255 = outside the machine
+  region_names: Record<string, string>; // "0": "air", "1": "stator_iron", "2": "rotor_iron", "3": "magnet", "4": "coil"
+  iron: Record<string, number>;
+  mesh: { nodes: number; triangles: number; sectors: number };
+}
+
+/** motorlab.buildkit.winding_plan output; only the parts the UI relies on are typed. */
+export interface BuildPlan {
+  summary: Record<string, unknown>;
+  conventions: Record<string, string>;
+  phases: unknown[];
+  connection: {
+    type: string;
+    parallel_paths: number;
+    terminals: { terminal: string; join: string[] }[];
+    joints: { name: string; join: string[]; insulate?: boolean }[];
+    rotation: { phase_order: string; direction_from_lead_end: string; note: string };
+  };
+  wire: Record<string, unknown>;
+  resistance: Record<string, unknown>;
+  slot_fill: Record<string, unknown>;
+  checks: Record<string, unknown>;
+  warnings: unknown[];
+  bom: { item: string; quantity: number; unit: string; spec: string; note: string }[];
+  steps: { n: number; title: string; text: string; items: unknown[]; kind: string }[];
+}
+
+export interface BuildPlanResult {
+  plan: BuildPlan;
+  winding_svg: string;
+  connection_svg: string;
+}
+
+export interface BuildFiles {
+  token: string;
+  files: { path: string; description: string; bytes: number; url: string }[];
+  zip_url: string;
+  zip_name: string;
+}

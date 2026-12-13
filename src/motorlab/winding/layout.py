@@ -7,8 +7,17 @@ Conventions
 * Coil ``i`` has its *go* side in slot ``i`` and its *return* side in slot
   ``i + span``; for a tooth-wound (concentrated) coil ``span = 1`` and coil
   ``i`` is wound around tooth ``i``.
-* A positive coil seen from the air gap carries current counter-clockwise
-  (go side into the page at the lower-numbered slot is "+").
+* Viewing convention: the stator is seen from the +z end with theta increasing
+  counter-clockwise.  The go side of a positive coil (sign = +1) carries
+  current in +z, i.e. towards the viewer (dot); its return side carries
+  current away from the viewer (cross).  This matches the field model, where
+  a positive entry of the conductor matrix is a +z current and the flux
+  linkage is psi = L (A_go - A_return).
+* Consequence for winding direction: a positive coil is counter-clockwise when
+  you look at its tooth from inside the bore (radially outward) and clockwise
+  when you look at it from outside the stator (radially inward).  So seen from
+  the air gap, sign +1 is CCW for an inner-rotor stator and CW for an
+  outer-rotor stator.
 
 The EMF phasor of coil ``i`` for the working harmonic (p pole pairs) has the
 electrical angle ``p*2*pi*i/Qs``.  Phasors are sorted into six 60-degree
@@ -242,15 +251,31 @@ class Winding:
         return out
 
     def harmonic_leakage_factor(self) -> float:
-        """sigma_d = sum over non-working MMF harmonics of (F_nu/F_p)^2 (flat air gap)."""
-        return float(sum(h["relative_amplitude"] ** 2 for h in self.mmf_harmonics() if not h["working"]))
+        """sigma_d = (energy of all non-working MMF harmonics) / (working harmonic), flat gap.
+
+        Exact, without truncating the harmonic series (Parseval): with point
+        conductors the MMF is a staircase that is constant over each tooth, so
+        its mean square is the mean of the squared tooth MMFs.  Averaged over
+        time (two instants a quarter period apart suffice) and divided by the
+        mean square of the working wave, (3/2 |S_p| / (pi p))^2 / 2.
+        """
+        C = self._C
+        ms = 0.0
+        for wt in (0.0, pi / 2):
+            cur = np.cos(wt - 2 * pi * np.arange(3) / 3)
+            F = np.cumsum(cur @ C)
+            F = F - F.mean()
+            ms += 0.5 * float(np.mean(F ** 2))
+        Fp = 1.5 * abs(self.harmonic_sum(self.p)[0]) / (pi * self.p)
+        return ms / (0.5 * Fp ** 2) - 1.0
 
     # ------------------------------------------------------------------
     def layout_string(self) -> str:
         """Compact per-slot description, e.g. ``A+|A-  A-|A+ ...`` style.
 
-        Each slot lists the coil sides it contains; upper case = current into
-        the page, lower case = out of the page.  For a 12s/10p double-layer
+        Each slot lists the coil sides it contains; upper case = current towards
+        the viewer (+z, dot), lower case = away from the viewer (cross), with
+        the stator seen from the +z end.  For a 12s/10p double-layer
         winding this prints the familiar ``AaABbBCcC...`` pattern per tooth.
         """
         slots = [[] for _ in range(self.Qs)]
@@ -261,7 +286,10 @@ class Winding:
         return " ".join("".join(s) if s else "-" for s in slots)
 
     def tooth_string(self) -> str:
-        """For concentrated windings: winding sense per tooth (A = CCW, a = CW, - = empty)."""
+        """For concentrated windings: coil sign per tooth (A = positive coil, a = negative, - = empty).
+
+        A positive coil is CCW seen from inside the bore, CW seen from outside the stator.
+        """
         if not self.is_concentrated:
             raise WindingError("tooth_string only applies to tooth-wound coils")
         t = ["-"] * self.Qs

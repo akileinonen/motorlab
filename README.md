@@ -49,13 +49,17 @@ SI units throughout (metres, amps, volts, tesla, kg, seconds; temperatures in C)
   "magnet": "N42SH", "steel": "M270-35A", "rotor_steel": "MildSteel",
   "drive": {"v_dc": 24, "i_max": 25, "control": "sine"},
   "thermal": {"ambient": 25, "h_conv": 40, "T_winding_max": 120},
+  "rotor": {"back_iron": "solid", "magnet_segments_circumferential": 1, "magnet_segments_axial": 1},
   "operating": {"speed_rpm": 600, "torque_Nm": 0.6}
 }
 ```
 
 `stator_gap_radius` is the stator surface facing the air gap (bore radius for an
 inner rotor, stator outer radius for an outrunner); everything else is stacked
-radially from there.
+radially from there. The optional `rotor` section describes how the rotor is built:
+`back_iron` is `"solid"` (turned steel ring or can, the usual hobby outrunner) or
+`"laminated"` (lamination data taken from `rotor_steel`), and each magnet pole can be
+split into electrically insulated pieces around the circumference and along the stack.
 
 ## What is modelled
 
@@ -68,12 +72,12 @@ radially from there.
 | Back-EMF, Kv, Kt, torque waveform (sine or six-step) | flux linkage from the conductor distribution | `pmsm/machine.py` |
 | Inductance | all air-gap space harmonics + slot + end leakage | `pmsm/machine.py` |
 | Saturation | magnetic-circuit flux factor + tooth-tip saturation | `pmsm/machine.py` |
-| Losses | copper DC + proximity, iron (Bertotti), magnet eddy, bearing/windage | `pmsm/performance.py` |
+| Losses | copper DC + proximity, stator iron (Bertotti, lamination thickness), magnet eddy with segmentation, solid or laminated rotor back-iron eddy, bearing/windage | `pmsm/performance.py` |
 | Thermal | winding / iron / ambient network, continuous rating, time constant | `pmsm/performance.py` |
 | Drive limits | dq model, MTPA, field weakening, torque-speed envelope, efficiency map | `pmsm/performance.py` |
 | Demagnetisation | worst-case magnet flux density vs the knee at temperature | `pmsm/machine.py` |
 | Winding you can build | wire fit, fill factor, coil-by-coil plan | `pmsm/spec.py` |
-| Cross-check | nonlinear 2-D finite elements on a polar grid | `fem/polar.py` |
+| Finite elements | nonlinear 2-D FEM, `motorlab fem design.json --current 10 --speed 1000` | `fem/` (docs/FEM.md) |
 
 Derivations: [docs/THEORY.md](docs/THEORY.md). Measured accuracy and known weak
 spots: [docs/VALIDATION.md](docs/VALIDATION.md).

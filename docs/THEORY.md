@@ -136,8 +136,39 @@ the tooth tips is ignored. The older co-energy estimate is kept as
 * Iron: `k_h f B^alpha + k_e f^2 B^2` per kg in teeth and yoke, `k_e` from
   lamination thickness and resistivity, `k_h` from the datasheet loss at
   1.5 T / 50 Hz; a build factor (default 1.6) covers punching and rotational loss.
-* Magnets: resistance-limited eddy loss `w^2 omega^2 B^2 / (24 rho)` per volume
-  for each asynchronous armature harmonic (estimate).
+* Rotor eddy losses (magnets and back iron) are driven by every field wave that
+  moves relative to the rotor. Two sources are summed (`LossModel._rotor_sources`):
+  - armature space harmonics `nu != p` (and the backward ones), with bore
+    amplitude from the winding MMF spectrum and rotor-frame frequency
+    `omega_m |nu -+ p|`; they decay towards the rotor as the slotless
+    harmonic solution prescribes;
+  - slot-passing ripple of the magnet field itself (present at no load): the
+    exact slotted field of the subdomain model is sampled on rotor-fixed points
+    of the magnet surface over one slot pitch and Fourier-analysed in time
+    (frequencies `h Qs omega_m`).
+* Magnets: each wave of wavelength `lambda` induces eddy currents in a magnet
+  piece of width `w` (the smaller of the piece width and `lambda/2` in the
+  circumferential direction). A long slab in a uniform alternating field has
+  `E = omega B x`, hence `p = w^2 omega^2 B^2 / (24 rho)` per volume. Two
+  corrections: the finite axial length `l` of a piece (currents must close
+  at the ends) by the factor `l^2 / (l^2 + w^2)`, and skin effect by
+  `F(xi) = (3/xi)(sinh xi - sin xi)/(cosh xi - cos xi)`, `xi = w/delta`, the
+  exact slab solution for an imposed mean flux density. Segmenting the magnets
+  (`rotor.magnet_segments_circumferential / _axial`) enters through `w` and `l`.
+* Solid rotor back iron: a travelling wave `B_n exp(j(omega t - beta x))` on a
+  conducting half-space has `A = A0 exp(-gamma y)`, `gamma = sqrt(beta^2 + j omega mu sigma)`,
+  and Poynting flux `P'' = omega B_n^2 Im(gamma) / (2 mu beta^2)` (limits:
+  `sigma omega^2 B_n^2 / (4 beta^3)` resistance-limited, `omega B_n^2 / (2 mu beta^2 delta)`
+  skin-limited). `mu` is the incremental permeability of the steel at its DC
+  working point (slope of the B-H curve at 2/3 of the rotor-yoke flux density),
+  since the ripple rides on the magnet flux. For armature waves the reaction of
+  the eddy currents on the wave is included:
+  `B_n = B_n,ideal / |1 + mu0 gamma / (mu beta) coth(nu ln(R_s/R_r))|`.
+* Laminated rotor back iron (`rotor.back_iron = "laminated"`): the classical
+  lamination eddy term `k_e f^2 B^2` of the rotor steel applied to the ripple
+  flux in the layer `1/beta` the wave penetrates.
+* Rotor losses heat the rotor (thermal node `R_rotor`) and raise the magnet
+  temperature used for `Br` and the demagnetisation knee.
 * Mechanical: bearing friction torque and cylinder windage.
 
 ## 9. Thermal

@@ -70,12 +70,15 @@ within 2 % for 8 of 11; the outliers are designs with a yoke above 1.9 T
 | Cogging torque | about 5 % for unsaturated iron | exact ideal-iron solution; saturation can change it 2-4x either way, use nonlinear FEM then |
 | Torque ripple | indicative | EMF harmonics x ideal currents + ideal-iron cogging |
 | Iron loss | 20-40 % | build factor 1.6 is typical, measure if it matters |
-| Magnet eddy loss | factor of 2 | resistance-limited estimate |
+| Magnet eddy loss | about 30-50 % | closed-form slab and skin formulas are exact (tested against the diffusion solution); the slot-ripple field driving the no-load part is within 6 % of a refined FEM (tests/core/test_rotor_losses.py); 3-D end paths are approximated |
+| Solid rotor back-iron eddy loss | factor of 2 | half-space wave solution is exact, but the incremental permeability of DC-biased steel is uncertain; not yet checked against a transient FEM |
+| Laminated rotor back-iron loss | 30-50 %, small in absolute terms | |
 | Winding temperature | 10-20 K | dominated by the cooling coefficient you enter |
 | Demagnetisation margin | screening, armature field within 6 % of FEM | all space harmonics, worst alignment; local corner effects not resolved |
 
 ## Not modelled yet
 
-3-D end effects and axial leakage, interior-PM rotors (reluctance torque),
+Eddy-current shielding between neighbouring magnet pieces and a conducting
+retaining sleeve, 3-D end effects and axial leakage, interior-PM rotors (reluctance torque),
 PWM-induced losses, rotor eccentricity, mechanical stress and magnet retention,
 transient thermal response beyond a single time constant.

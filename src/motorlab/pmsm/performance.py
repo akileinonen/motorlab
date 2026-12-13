@@ -62,13 +62,68 @@ class Thermal:
         return cls(**{k: v for k, v in d.items() if k in {f.name for f in fields(cls)}})
 
 
+@dataclass
+class RotorConstruction:
+    """How the rotor is built, as far as eddy-current losses are concerned."""
+    back_iron: str = "solid"                 # "solid" steel ring / bell, or "laminated" stack
+    magnet_segments_circumferential: int = 1  # pieces per pole side by side around the rotor
+    magnet_segments_axial: int = 1            # pieces per pole along the stack
+    mu_r_incremental: float | None = None     # solid back iron under DC bias; None = from its B-H curve
+    back_iron_resistivity: float | None = None  # [ohm m]; None = from the rotor steel
+
+    def __post_init__(self):
+        if self.back_iron not in ("solid", "laminated"):
+            raise ValueError("back_iron must be 'solid' or 'laminated'")
+        if self.magnet_segments_circumferential < 1 or self.magnet_segments_axial < 1:
+            raise ValueError("magnet segment counts must be >= 1")
+
+    @classmethod
+    def from_dict(cls, d):
+        unknown = set(d) - {f.name for f in fields(cls)}
+        if unknown:
+            raise ValueError(f"unknown rotor fields: {sorted(unknown)}")
+        return cls(**d)
+
+
+def slab_skin_factor(xi):
+    """Loss of a conducting slab of width w in a field parallel to its faces, relative
+    to the low-frequency formula w^2 omega^2 B^2 / (24 rho), for a given *mean* flux
+    density:  F = (3/xi) (sinh xi - sin xi) / (cosh xi - cos xi),  xi = w / skin depth.
+    F -> 1 for thin slabs and falls as 3/xi when eddy currents shield the interior.
+    """
+    xi = np.maximum(np.asarray(xi, float), 1e-6)
+    small = xi < 0.05
+    x = np.where(small, 1.0, np.minimum(xi, 300.0))
+    F = (3.0 / x) * (np.sinh(x) - np.sin(x)) / (np.cosh(x) - np.cos(x))
+    return np.where(small, 1.0, F)
+
+
+def half_space_wave_loss(B_n, omega, beta, mu, sigma):
+    """Eddy loss per unit area [W/m^2] in a conducting half-space under a travelling
+    wave of normal flux density amplitude B_n, angular frequency omega (in the
+    material frame) and wave number beta [rad/m].
+
+    A = A0 exp(-gamma y) exp(j(omega t - beta x)),  gamma = sqrt(beta^2 + j omega mu sigma),
+    B_n = j beta A0, H_x = -gamma A / mu, E_z = -j omega A.  Poynting flux into the surface:
+
+        P'' = omega B_n^2 Im(gamma) / (2 mu beta^2)
+
+    Limits: resistance-limited (beta^2 >> omega mu sigma): sigma omega^2 B_n^2 / (4 beta^3);
+    skin-limited: omega B_n^2 / (2 mu beta^2 delta), delta = sqrt(2 / (omega mu sigma)).
+    """
+    gamma = np.sqrt(np.asarray(beta, float) ** 2 + 1j * omega * mu * sigma)
+    return omega * np.asarray(B_n) ** 2 * gamma.imag / (2 * mu * np.asarray(beta, float) ** 2)
+
+
 # ---------------------------------------------------------------------------
 # losses
 # ---------------------------------------------------------------------------
 class LossModel:
-    def __init__(self, machine: SPMMachine, thermal: Thermal | None = None):
+    def __init__(self, machine: SPMMachine, thermal: Thermal | None = None,
+                 rotor: RotorConstruction | None = None):
         self.m = machine
         self.th = thermal or Thermal()
+        self.rotor = rotor or RotorConstruction()
         m = machine
         self._masses = m.masses()
         self._Ls = m.inductance_star()
@@ -118,9 +173,21 @@ class LossModel:
                 + self._masses["stator_yoke"] * st.loss_density(f, scale * B["B_stator_yoke"]))
         return self.th.iron_loss_factor * p_fe
 
-    # -- magnets ----------------------------------------------------------------
+    # -- rotor: magnets and back iron ---------------------------------------------
+    def _decay(self, nu, r):
+        """B_r of an armature harmonic at radius r relative to the bore value."""
+        g = self.m.geom
+        lx, lxs = abs(np.log(r / g.R_r)), abs(np.log(g.R_s / g.R_r))
+        return (g.R_s / r) * np.exp(nu * (lx - lxs)) * (1 + np.exp(-2 * nu * lx)) / (1 + np.exp(-2 * nu * lxs))
+
     def _magnet_harmonics(self):
-        """Asynchronous armature harmonics: (rotor frequency / f_e, B per amp, w_eff)."""
+        """Asynchronous armature waves seen by the rotor.
+
+        Returns arrays (nu, rotor frequency / f_e, bore B_r amplitude per amp of
+        phase-winding current).  With balanced currents the three-phase sums
+        N = S_a + S_b a + S_c a* and P = S_a + S_b a* + S_c a give the forward and
+        backward waves of order nu; the sheet amplitude is N_t |.| / (2 pi R_s).
+        """
         m, g = self.m, self.m.geom
         nu = np.arange(1, 6 * g.slots + 1)
         S = m.winding.harmonic_sum(nu)
@@ -128,40 +195,157 @@ class LossModel:
         fwd = np.abs(S[0] + S[1] * a + S[2] * np.conj(a))
         bwd = np.abs(S[0] + S[1] * np.conj(a) + S[2] * a)
         G = m._gap_function(nu.astype(float)) * m._slot_opening_factor(nu)
-        r_mid = 0.5 * (g.R_m + g.R_r)
-        x = r_mid / g.R_r
-        xs = g.R_s / g.R_r
-        with np.errstate(over="ignore", invalid="ignore"):
-            decay = (g.R_s / r_mid) * (x ** nu + x ** (-nu)) / (xs ** nu + xs ** (-nu))
-        decay = np.nan_to_num(decay)
         out = []
         for amp, d in ((fwd, +1), (bwd, -1)):
-            # K_nu per amp of phase current = Nt * amp / (2 pi R_s)
-            B = MU0 * m.turns_eff * amp / (2 * pi * g.R_s) * G * decay
+            B = MU0 * m.turns_eff * amp / (2 * pi * g.R_s) * G
             fr = np.abs(1 - d * nu / m.p)
-            lam_half = pi * r_mid / nu
-            w_eff = np.minimum(g.magnet_width, lam_half)
             sel = (B > 1e-9) & (fr > 1e-9)
-            out.append((fr[sel], B[sel], w_eff[sel]))
+            out.append((nu[sel].astype(float), fr[sel], B[sel]))
         return [np.concatenate([o[i] for o in out]) for i in range(3)]
 
-    def magnet(self, speed_rpm: float, i_peak_line: float) -> float:
-        """Resistance-limited eddy loss in the magnets from armature space harmonics [W].
+    def _slot_ripple(self, T_m: float = 20.0):
+        """Slot-passing ripple of the magnet field in the rotor frame.
 
-        For a block of width w in a uniform alternating field the loss density
-        is w^2 omega^2 B^2 / (24 rho); the width is capped at half the harmonic
-        wavelength and corrected for finite axial length.  Estimate only
-        (ignores eddy-current reaction and slotting pulsation).
+        The exact slotted field (subdomain model) is sampled on rotor-fixed
+        points of the magnet surface while the rotor moves one slot pitch.
+        Returns (h, B_h): temporal harmonic numbers of the slot-passing
+        frequency Qs * n and the rms-over-the-magnet amplitude of each.
         """
         m, g = self.m, self.m.geom
-        fr, Bper, w = self._harm
+        ref = self.__dict__.get("_ripple_ref")          # geometry only: solved once at 20 C
+        if ref is None:
+            sd = m.subdomain(20.0)
+            n_t, n_x = 24, 25
+            half = 0.5 * g.magnet_arc_ratio * g.pole_pitch_angle
+            x = np.linspace(-0.92 * half, 0.92 * half, n_x)          # rotor-fixed points on one magnet
+            alphas = g.slot_pitch_angle * np.arange(n_t) / n_t
+            B = np.array([sd.gap_field(a, g.R_m, x + a)[0] for a in alphas])     # (n_t, n_x)
+            H = np.fft.rfft(B, axis=0) / n_t
+            h = np.arange(1, 7)
+            amp = 2 * np.abs(H[h])                                    # (6, n_x)
+            ref = self._ripple_ref = (h.astype(float), np.sqrt(np.mean(amp ** 2, axis=1)))
+        scale = m.magnet.Br(T_m) / m.magnet.Br(20.0)
+        if m.saturation:
+            scale *= m.saturation_factor(T_m)
+        return ref[0], scale * ref[1]
+
+    def _rotor_sources(self, speed_rpm: float, i_peak_line: float, T_m: float):
+        """All asynchronous field waves: (space order nu, omega in rotor frame, bore-side B).
+
+        The second element of the returned tuple tells where the amplitude is
+        defined: armature waves on the stator bore, slot ripple on the magnet surface.
+        """
+        m, g = self.m, self.m.geom
         i_ph = i_peak_line / (sqrt(3) if m._delta else 1.0)
-        f_e = m.p * abs(speed_rpm) / 60.0
-        L = g.stack_length
-        w2 = w ** 2 * L ** 2 / (w ** 2 + L ** 2)
-        vol = m.geom.volumes()["magnets"]
-        dens = (2 * pi * f_e * fr) ** 2 * (Bper * i_ph) ** 2 * w2 / (24 * m.magnet.resistivity)
-        return float(vol * dens.sum())
+        w_e = 2 * pi * m.p * abs(speed_rpm) / 60.0
+        nu, fr, Bper = self._harm
+        arm = (nu, w_e * fr, Bper * i_ph)
+        h, Bh = self._slot_ripple(T_m)
+        w_slot = 2 * pi * g.slots * abs(speed_rpm) / 60.0
+        slot = (h * g.slots, h * w_slot, Bh)
+        return arm, slot
+
+    def _magnet_loss_density(self, omega, B, wavelength):
+        """Mean eddy loss density [W/m^3] in a magnet segment for field amplitude B.
+
+        Resistance-limited loss of a block of width w in a uniform alternating
+        field, w^2 omega^2 B^2 / (24 rho); w is the segment width, capped at
+        half the wavelength of the field wave; finite axial length is included
+        by w^2 -> w^2 l^2 / (w^2 + l^2); shielding by the eddy currents through
+        :func:`slab_skin_factor`.
+        """
+        m, g, rc = self.m, self.m.geom, self.rotor
+        w_seg = g.magnet_width / rc.magnet_segments_circumferential
+        l_seg = g.stack_length / rc.magnet_segments_axial
+        w = np.minimum(w_seg, 0.5 * wavelength)
+        w2 = w ** 2 * l_seg ** 2 / (w ** 2 + l_seg ** 2)
+        rho = m.magnet.resistivity
+        with np.errstate(divide="ignore"):
+            delta = np.sqrt(2 * rho / (np.maximum(omega, 1e-12) * MU0 * m.magnet.mu_r))
+        return omega ** 2 * B ** 2 * w2 / (24 * rho) * slab_skin_factor(np.sqrt(w2) / delta)
+
+    def magnet_breakdown(self, speed_rpm: float, i_peak_line: float, T_m: float = 20.0) -> dict:
+        m, g = self.m, self.m.geom
+        (nu, w, B), (nus, ws, Bs) = self._rotor_sources(speed_rpm, i_peak_line, T_m)
+        r_mid = 0.5 * (g.R_m + g.R_r)
+        vol = g.volumes()["magnets"]
+        p_arm = vol * float(np.sum(self._magnet_loss_density(w, B * self._decay(nu, r_mid), 2 * pi * r_mid / nu)))
+        # slot ripple decays from the magnet surface into the magnet: mean square over the thickness
+        lam = abs(np.log(g.R_m / g.R_r))
+        rr = np.linspace(g.R_r, g.R_m, 9)[:, None]
+        prof = np.cosh(nus[None, :] * np.abs(np.log(rr / g.R_r))) / np.cosh(nus[None, :] * lam)
+        Bs_eff = Bs * np.sqrt(np.mean(prof ** 2, axis=0))
+        p_slot = vol * float(np.sum(self._magnet_loss_density(ws, Bs_eff, 2 * pi * g.R_m / nus)))
+        return {"armature_harmonics": p_arm, "slot_ripple": p_slot, "total": p_arm + p_slot}
+
+    def magnet(self, speed_rpm: float, i_peak_line: float, T_m: float = 20.0) -> float:
+        """Eddy loss in the magnets [W]: armature space harmonics + slot-passing ripple."""
+        return self.magnet_breakdown(speed_rpm, i_peak_line, T_m)["total"]
+
+    def rotor_iron_breakdown(self, speed_rpm: float, i_peak_line: float, T_m: float = 20.0) -> dict:
+        """Eddy loss in the rotor back iron under the magnets [W].
+
+        The asynchronous waves reach the rotor iron surface attenuated by the
+        magnet layer.  Solid iron: travelling-wave loss of a conducting
+        half-space (:func:`half_space_wave_loss`) with the incremental
+        permeability of the DC-biased steel.  Laminated iron: the lamination
+        loss model of the rotor steel applied to the ripple flux density in the
+        yoke, B_n / (beta h) over the layer the wave penetrates.
+        """
+        m, g, rc = self.m, self.m.geom, self.rotor
+        (nu, w, B), (nus, ws, Bs) = self._rotor_sources(speed_rpm, i_peak_line, T_m)
+        lam = abs(np.log(g.R_m / g.R_r))
+        Bn_arm = B * self._decay(nu, g.R_r)
+        Bn_slot = Bs * (g.R_m / g.R_r) / np.cosh(nus * lam)
+        area = 2 * pi * g.R_r * g.stack_length
+        out = {}
+        mu = MU0 * self.back_iron_mu_r(T_m)
+        rho = rc.back_iron_resistivity or m.rotor_steel.resistivity
+        if rc.back_iron == "solid":
+            # reaction of the eddy currents on an armature wave: with a current sheet on
+            # the bore, a gap of "electrical thickness" nu ln(R_s/R_r) and a conducting
+            # rotor, B_n(rotor) = B_n(ideal iron) / (1 + mu0 gamma / (mu beta) coth(nu ln(R_s/R_r)))
+            beta = nu / g.R_r
+            gam = np.sqrt(beta ** 2 + 1j * w * mu / rho)
+            arg = np.minimum(nu * abs(np.log(g.R_s / g.R_r)), 300.0)
+            Bn_arm = Bn_arm / np.abs(1 + MU0 * gam / (mu * beta) / np.tanh(arg))
+        out["mu_r_incremental"] = mu / MU0
+        for name, n_, w_, b_ in (("armature_harmonics", nu, w, Bn_arm), ("slot_ripple", nus, ws, Bn_slot)):
+            beta = n_ / g.R_r
+            if rc.back_iron == "solid":
+                pa = half_space_wave_loss(b_, w_, beta, mu, 1.0 / rho)
+                out[name] = area * float(np.sum(pa))
+            else:
+                share = np.minimum(1.0, 1.0 / (beta * g.rotor_yoke))
+                B_y = b_ * share
+                st = m.rotor_steel
+                mass = self._masses["rotor_yoke"] * st.stacking
+                # ripple on a DC bias: eddy (classical) part of the lamination loss only
+                out[name] = float(np.sum(st.k_e * (w_ / (2 * pi)) ** 2 * B_y ** 2 * mass * share))
+        out["total"] = out["armature_harmonics"] + out["slot_ripple"]
+        return out
+
+    def back_iron_mu_r(self, T_m: float = 20.0) -> float:
+        """Incremental (differential) relative permeability of the rotor back iron.
+
+        The ripple field rides on the DC magnet flux; what it sees is the slope
+        dB/dH of the steel at the DC working point, taken at 2/3 of the peak
+        rotor-yoke flux density (the yoke flux varies along the pole).
+        """
+        if self.rotor.mu_r_incremental is not None:
+            return float(self.rotor.mu_r_incremental)
+        key = round(T_m, 1)
+        cache = self.__dict__.setdefault("_mu_cache", {})
+        if key not in cache:
+            st = self.m.rotor_steel
+            B = 2 / 3 * self.m.iron_flux_densities(T_m)["B_rotor_yoke"]
+            dB = 0.02
+            dH = float(st.H_of_B(B + dB)) - float(st.H_of_B(max(B - dB, 0.0)))
+            cache[key] = max((B + dB - max(B - dB, 0.0)) / (MU0 * dH), 1.0)
+        return cache[key]
+
+    def rotor_iron(self, speed_rpm: float, i_peak_line: float, T_m: float = 20.0) -> float:
+        return self.rotor_iron_breakdown(speed_rpm, i_peak_line, T_m)["total"]
 
     # -- mechanical ---------------------------------------------------------------
     def mechanical(self, speed_rpm: float) -> float:
@@ -186,7 +370,8 @@ class LossModel:
             "copper_dc": self.copper_dc(i_rms, T_w),
             "copper_ac": self.copper_ac(i_pk, f_e, T_w),
             "iron": self.iron(speed_rpm, i_d, i_q, T_m),
-            "magnet": self.magnet(speed_rpm, i_pk),
+            "magnet": self.magnet(speed_rpm, i_pk, T_m),
+            "rotor_iron": self.rotor_iron(speed_rpm, i_pk, T_m),
             "mechanical": self.mechanical(speed_rpm),
         }
         out["total"] = sum(out.values())
@@ -232,12 +417,19 @@ class ThermalModel:
                 A = 2 * pi * (g.R_s ** 2 - Rb ** 2) + 2 * pi * Rb * L
         self.A_cool = A
         self.R_sa = 1.0 / (c.h_conv * A)
+        # rotor losses leave through the rotor's own surface
+        R_out = max(g.R_m, g.R_rotor_back)
+        if g.rotor_type == "outer":
+            A_rot = 2 * pi * R_out * L + 2 * pi * R_out ** 2
+        else:
+            A_rot = 2 * pi * g.R_m * L + 2 * pi * g.R_m ** 2
+        self.R_rotor = 1.0 / (max(c.h_conv, 25.0) * A_rot)      # a spinning surface is never in still air
         ms = machine.masses()
         self.C_w = ms["copper"] * CP_CU
         self.C_s = (ms["teeth"] + ms["stator_yoke"]) * CP_FE
 
-    def solve(self, P_cu: float, P_fe: float) -> dict:
-        """Steady-state temperatures for given winding and stator-iron losses."""
+    def solve(self, P_cu: float, P_fe: float, P_rotor: float = 0.0) -> dict:
+        """Steady-state temperatures for given winding, stator-iron and rotor losses."""
         Ta = self.cfg.ambient
         # node equations: (Tw-Ts)/Rws + (Tw-Ta)/Rwa = Pcu ; (Ts-Tw)/Rws + (Ts-Ta)/Rsa = Pfe
         A = np.array([[1 / self.R_ws + 1 / self.R_wa, -1 / self.R_ws],
@@ -245,7 +437,7 @@ class ThermalModel:
         b = np.array([P_cu + Ta / self.R_wa, P_fe + Ta / self.R_sa])
         Tw, Ts = np.linalg.solve(A, b)
         return {"T_winding": float(Tw), "T_stator": float(Ts),
-                "T_magnet": float(Ta + self.cfg.magnet_coupling * (Ts - Ta))}
+                "T_magnet": float(Ta + self.cfg.magnet_coupling * (Ts - Ta) + P_rotor * self.R_rotor)}
 
     def time_constant(self) -> float:
         """Dominant thermal time constant [s] (lumped winding + iron to ambient)."""
@@ -268,11 +460,13 @@ class ThermalModel:
 class Performance:
     """Operating-point and map calculations for an :class:`SPMMachine`."""
 
-    def __init__(self, machine: SPMMachine, drive: Drive | None = None, thermal: Thermal | None = None):
+    def __init__(self, machine: SPMMachine, drive: Drive | None = None, thermal: Thermal | None = None,
+                 rotor: RotorConstruction | None = None):
         self.m = machine
         self.drive = drive or Drive()
         self.thermal_cfg = thermal or Thermal()
-        self.losses = LossModel(machine, self.thermal_cfg)
+        self.rotor = rotor or RotorConstruction()
+        self.losses = LossModel(machine, self.thermal_cfg, self.rotor)
         self.thermal = ThermalModel(machine, self.thermal_cfg)
         self.L = machine.inductance_star()
 
@@ -329,7 +523,8 @@ class Performance:
             if not thermal:
                 break
             ls = res["losses_W"]
-            t = self.thermal.solve(ls["copper_dc"] + ls["copper_ac"], ls["iron"])
+            t = self.thermal.solve(ls["copper_dc"] + ls["copper_ac"], ls["iron"],
+                                   ls["magnet"] + ls["rotor_iron"])
             Tw_new = min(t["T_winding"], 600.0)
             Tm_new = min(t["T_magnet"], 400.0)
             done = abs(Tw_new - T_w) < 0.05 and abs(Tm_new - T_m) < 0.05
@@ -353,8 +548,10 @@ class Performance:
             iq, idd = torque / kt, 0.0
             for _ in range(12):
                 iq_abs = abs(iq)
+                ipk_ = sqrt(iq * iq + idd * idd)
                 p_drag = (self.losses.iron(speed_rpm, idd, iq, T_m)
-                          + self.losses.magnet(speed_rpm, sqrt(iq * iq + idd * idd))
+                          + self.losses.magnet(speed_rpm, ipk_, T_m)
+                          + self.losses.rotor_iron(speed_rpm, ipk_, T_m)
                           + self.losses.mechanical(speed_rpm))
                 t_drag = p_drag / w if w > 1e-9 else 0.0
                 iq_new = (torque + t_drag) / kt
@@ -381,7 +578,7 @@ class Performance:
             feasible, limit = False, limit or "voltage"
         ls = self.losses.all(speed_rpm, i_d, i_q, T_w, T_m, d.control)
         T_em = kt * i_q
-        drag = (ls["iron"] + ls["magnet"] + ls["mechanical"])
+        drag = (ls["iron"] + ls["magnet"] + ls["rotor_iron"] + ls["mechanical"])
         T_shaft = T_em - (drag / w if w > 1e-9 else 0.0)
         P_out = T_shaft * w
         P_in = P_out + ls["total"]

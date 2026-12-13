@@ -22,10 +22,11 @@ INSTRUCTIONS = (
     "motorlab designs electric motors that a person winds by hand. Typical flow: "
     "requirements_schema -> spec_from_requirements -> validate_spec (n_samples=40 shows whether "
     "the problem is feasible) -> create_study -> run (background=true for long runs, then poll "
-    "status) -> results -> sensitivity on the chosen candidate -> export_design. Chain runs "
-    "with warm_start=true. Report assumptions and notes from spec_from_requirements to the "
-    "user. Results come from validated analytic models; cogging torque is an estimate, so "
-    "check a final candidate with the FEM solver before building."
+    "status) -> results -> sensitivity on the chosen candidate -> fem_check (finite element "
+    "verification, about 100 s) -> export_design. Chain runs with warm_start=true. Report "
+    "assumptions and notes from spec_from_requirements to the user. Optimization uses validated "
+    "analytic models; cogging torque and torque ripple are only estimates there, so always run "
+    "fem_check on the design you recommend and report its notes."
 )
 
 

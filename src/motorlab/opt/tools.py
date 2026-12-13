@@ -15,6 +15,7 @@ Typical flow::
     status {study}                           progress of a run
     results {study}                          ranked candidates or Pareto front with rationale
     sensitivity {study, candidate}           which variables matter around a design
+    fem_check {study, candidate}             finite element verification of the chosen design
     export_design {study, candidate}         design file for evaluate / plan / build
 """
 from __future__ import annotations
@@ -258,6 +259,81 @@ def t_sensitivity(a):
                            "between variables; 'derivatives' are in physical units."}
 
 
+def fem_comparison(design: dict, metrics: dict, fem: dict) -> dict:
+    """Analytic metrics of a design next to a ``MotorFEM.report`` of the same design."""
+    op_t = metrics.get("op_torque_Nm")
+    rows = {}
+
+    def row(name, analytic, femv, unit):
+        if analytic is None or femv is None:
+            return
+        rows[name] = {"analytic": analytic, "fem": femv, "unit": unit,
+                      "fem_over_analytic": femv / analytic if analytic else None}
+    load = fem.get("load") or {}
+    row("torque_constant", metrics.get("kt_Nm_per_Apeak"), fem.get("kt_no_load_Nm_per_A_peak"), "N m/A")
+    if load:
+        drag = sum(metrics.get(f"op_loss_{k}_W", 0.0) for k in ("iron", "magnet", "rotor_iron",
+                                                                "mechanical"))
+        w = metrics["operating_speed_rpm"] * 3.141592653589793 / 30
+        row("airgap_torque_at_operating_current", (op_t or 0.0) + (drag / w if w > 0 else 0.0),
+            load.get("torque_mean"), "N m")
+        row("torque_ripple", metrics.get("torque_ripple_pct"), load.get("torque_ripple_pct"), "%")
+    row("cogging_torque_peak", metrics.get("cogging_torque_peak_Nm"),
+        (fem.get("cogging") or {}).get("peak"), "N m")
+    row("tooth_flux_density", metrics.get("B_tooth_T"),
+        (fem.get("iron_flux_density_no_load") or {}).get("B_tooth"), "T")
+    row("stator_iron_loss", metrics.get("op_loss_iron_W"), (fem.get("iron_loss") or {}).get("total_W"), "W")
+    row("synchronous_inductance", metrics.get("L_sync_H"), (fem.get("inductances") or {}).get("L_sync"), "H")
+    notes = []
+    t = rows.get("airgap_torque_at_operating_current")
+    if t and t["fem_over_analytic"] is not None:
+        dev = t["fem_over_analytic"] - 1
+        notes.append(f"FEM torque at the operating current is {100 * dev:+.1f} % relative to the analytic "
+                     "model" + ("; the design needs correspondingly more current." if dev < -0.03 else "."))
+    cog = (fem.get("cogging") or {}).get("peak")
+    if cog is not None and op_t:
+        share = 100 * cog / abs(op_t)
+        notes.append(f"FEM cogging torque peak is {share:.0f} % of the rated torque"
+                     + (": noticeable; add cogging or torque ripple as an objective or constraint, "
+                        "or consider skew or a different magnet arc." if share > 5 else "."))
+    c = rows.get("cogging_torque_peak")
+    if c and c["fem_over_analytic"] and not 0.5 <= c["fem_over_analytic"] <= 2.0:
+        notes.append("The analytic cogging estimate is off by more than a factor of two for this "
+                     "design; trust the FEM value.")
+    dm = fem.get("demagnetization") or {}
+    if dm and not dm.get("safe", True):
+        notes.append("FEM shows magnet regions below the knee at the operating current: demagnetization risk.")
+    return {"comparison": rows, "demagnetization_safe_fem": dm.get("safe"), "notes": notes,
+            "fem_converged": fem.get("converged")}
+
+
+def t_fem_check(a):
+    """Nonlinear 2-D FEM of one candidate at its operating current (about 100 s)."""
+    from math import atan2, degrees, hypot
+    if "design" in a:
+        design = a["design"]
+    else:
+        s = _study(a)
+        res = s.results(a.get("run"), max(int(a.get("candidate", 1)), 12), bool(a.get("all_runs", False)))
+        i = int(a.get("candidate", 1))
+        if not 1 <= i <= len(res["candidates"]) or not res["candidates"][i - 1].get("design"):
+            raise ToolError(f"no buildable candidate {i}")
+        design = res["candidates"][i - 1]["design"]
+    metrics = D.evaluate(design)
+    from ..fem import MotorFEM
+    from ..fem.mesh import MeshParams
+    machine, _, _ = D.load_design(design)
+    i_d, i_q = metrics.get("op_i_d_A", 0.0), metrics.get("op_i_q_A", metrics.get("continuous_current_Apeak", 0.0))
+    fem = MotorFEM(machine, mesh=MeshParams(refine=float(a.get("refine", 1.0)))).report(
+        i_peak=hypot(i_d, i_q), gamma_deg=degrees(atan2(-i_d, i_q)),
+        speed_rpm=metrics["operating_speed_rpm"], n_points=int(a.get("points", 72)))
+    out = fem_comparison(design, metrics, fem)
+    out["operating_current_A_peak"] = hypot(i_d, i_q)
+    if a.get("full_report"):
+        out["fem_report"] = fem
+    return out
+
+
 def t_replay(a):
     return _study(a).replay(a.get("run"))
 
@@ -365,6 +441,18 @@ TOOLS = {
         {"study": _STUDY, "root": _ROOT, "run": _RUN, "all_runs": {"type": "boolean"},
          "metrics": {"type": "array", "items": {"type": "string"}},
          "limit": {"type": "integer", "default": 200}}, ["study"]),
+    "fem_check": _tool(
+        t_fem_check,
+        "Verify one candidate with the nonlinear 2-D finite element solver at its operating "
+        "current (about 100 s): torque, torque constant, cogging, ripple, flux densities and iron "
+        "loss from FEM next to the analytic values, with notes. Do this for the design you intend "
+        "to build; cogging torque in particular is only an estimate in the analytic model.",
+        {"study": _STUDY, "root": _ROOT, "run": _RUN, "candidate": {"type": "integer", "default": 1},
+         "all_runs": {"type": "boolean", "default": False},
+         "design": {"type": "object", "description": "A design file content instead of a study candidate."},
+         "refine": {"type": "number", "default": 1.0, "description": "Mesh refinement factor."},
+         "points": {"type": "integer", "default": 72},
+         "full_report": {"type": "boolean", "default": False}}),
     "replay": _tool(
         t_replay, "Re-execute a recorded run and verify that every design and objective value "
                   "is reproduced exactly.",

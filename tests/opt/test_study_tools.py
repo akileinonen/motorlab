@@ -262,3 +262,26 @@ def test_cli(root, study, capsys, tmp_path):
     capsys.readouterr()
     assert main(["evaluate", str(tmp_path / "d.json")]) == 0
     assert json.loads(capsys.readouterr().out)["op_efficiency"] > 0
+
+
+def test_fem_comparison_table_and_notes():
+    metrics = {"op_torque_Nm": 0.6, "operating_speed_rpm": 600.0, "kt_Nm_per_Apeak": 0.172,
+               "op_loss_iron_W": 1.2, "op_loss_mechanical_W": 0.06, "torque_ripple_pct": 8.0,
+               "cogging_torque_peak_Nm": 0.023, "B_tooth_T": 1.78, "L_sync_H": 6e-4}
+    fem = {"kt_no_load_Nm_per_A_peak": 0.166, "load": {"torque_mean": 0.56, "torque_ripple_pct": 23.0},
+           "cogging": {"peak": 0.067}, "iron_flux_density_no_load": {"B_tooth": 1.64},
+           "iron_loss": {"total_W": 0.93}, "inductances": {"L_sync": 5e-4},
+           "demagnetization": {"safe": False}, "converged": True}
+    out = tools.fem_comparison({}, metrics, fem)
+    c = out["comparison"]
+    w = 600 * np.pi / 30
+    assert c["airgap_torque_at_operating_current"]["analytic"] == pytest.approx(0.6 + 1.26 / w)
+    assert c["cogging_torque_peak"]["fem_over_analytic"] == pytest.approx(0.067 / 0.023)
+    assert c["torque_constant"]["fem_over_analytic"] == pytest.approx(0.166 / 0.172)
+    text = " ".join(out["notes"])
+    assert "more current" in text and "11 % of the rated torque" in text
+    assert "factor of two" in text and "demagnetization risk" in text
+    assert out["demagnetization_safe_fem"] is False
+    quiet = tools.fem_comparison({}, metrics, {**fem, "load": {"torque_mean": 0.62},
+                                               "cogging": {"peak": 0.02}, "demagnetization": {"safe": True}})
+    assert len(quiet["notes"]) == 2 and "noticeable" not in " ".join(quiet["notes"])

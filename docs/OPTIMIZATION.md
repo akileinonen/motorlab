@@ -62,6 +62,7 @@ The server exposes the same tools and tells the agent the intended flow.
 | `results` | Ranked candidates (one objective) or a spread of the Pareto front with the knee marked; each with rationale and design. |
 | `sensitivity` | d(metric)/d(variable) around a design for every objective and constraint. |
 | `compare` | Table of feasible designs with chosen metric columns. |
+| `fem_check` | Nonlinear 2-D FEM of a candidate at its operating current next to the analytic values (about 100 s). |
 | `export_design` | Write a candidate's design file. |
 | `replay` | Re-execute a recorded run and verify it reproduces exactly. |
 
@@ -215,6 +216,20 @@ One evaluation of the analytic model takes about a second on one core; runs use 
 ## Limits of what the optimizer can know
 
 The optimizer is only as right as the model it queries (see `VALIDATION.md` for how far each output
-can be trusted). In particular cogging torque is an estimate, and the saturation preset exists to
-keep designs where the analytic model is valid. Check the chosen candidate with the FEM solver
-(`motorlab fem design.json`) before cutting metal.
+can be trusted). The saturation preset exists to keep designs where the analytic model is valid.
+Cogging torque and torque ripple are the weak outputs, so `fem_check` belongs at the end of every
+study. Example, the 0.6 N m / 600 rpm / 24 V / 63 mm outrunner study (NSGA-II, 900 evaluations,
+efficiency against mass), candidate with 82 % efficiency and 0.38 kg:
+
+| Quantity | Analytic | FEM | FEM / analytic |
+|---|---|---|---|
+| Torque constant | 0.172 N m/A | 0.166 N m/A | 0.97 |
+| Air-gap torque at the operating current (3.65 A) | 0.62 N m | 0.607 N m | 0.98 |
+| Tooth flux density | 1.78 T | 1.64 T | 0.92 |
+| Stator iron loss at 600 rpm | 1.23 W | 0.93 W | 0.75 |
+| Cogging torque peak | 0.023 N m | 0.067 N m | 2.9 |
+| Torque ripple | 8 % | 23 % | 2.7 |
+
+Torque, flux and losses agree to a few percent (losses conservatively); cogging does not, and at
+11 % of the rated torque it would be felt. A study where smoothness matters should therefore carry
+cogging or ripple as an objective and still be closed with `fem_check`.

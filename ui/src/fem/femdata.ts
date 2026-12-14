@@ -175,3 +175,40 @@ export function paintBmag(d: Decoded, lut: Uint8ClampedArray, out: Uint8ClampedA
     out[4 * k] = lut[v]; out[4 * k + 1] = lut[v + 1]; out[4 * k + 2] = lut[v + 2]; out[4 * k + 3] = 255;
   }
 }
+
+// ---- rotor motion overlay ----
+
+/** What the rotor overlay needs, in mm. Radii come from the evaluation (source of truth). */
+export interface RotorGeom {
+  poles: number;
+  inner: boolean; // inner rotor (the stator is outside)
+  arcRatio: number; // magnet arc / pole pitch
+  rMagGap: number; // magnet face toward the air gap (R_m)
+  rMagIron: number; // magnet face on the rotor iron (R_r)
+  rYoke: number; // other side of the rotor iron (R_rotor_back)
+}
+
+export interface RotorPole { center: number; half: number; north: boolean } // radians, stator frame, counter-clockwise
+
+/** The magnets at mechanical rotor angle `angleDeg`, in the solver's convention
+ *  (motorlab.fem: magnet k is centred at alpha + k * pole pitch and even k is
+ *  magnetised radially outward). `north` is the face toward the air gap, as in
+ *  the 3D view: an outward-magnetised magnet shows a north face to the gap of
+ *  an inner rotor and a south face to the gap of an outer rotor. The bridge test
+ *  test_fem_rotor_overlay_matches_solution checks this against the field. */
+export function rotorPoles(g: Pick<RotorGeom, "poles" | "inner" | "arcRatio">, angleDeg: number): RotorPole[] {
+  const pitch = (2 * Math.PI) / g.poles;
+  const a = (angleDeg * Math.PI) / 180;
+  return Array.from({ length: g.poles }, (_, k) => ({
+    center: a + k * pitch, half: (Math.min(1, g.arcRatio) * pitch) / 2, north: (k % 2 === 0) === g.inner,
+  }));
+}
+
+/** Rotor angle [deg mech] after `lap` full electrical periods plus `frameAngle`, wrapped to [0, 360).
+ *  The field of a periodic machine repeats exactly every electrical period (the rotor is then two
+ *  poles further on and the currents are back where they started), so one period of frames serves
+ *  every lap; only the rotor's own position keeps advancing. */
+export function lapAngle(polePairs: number, lap: number, frameAngle: number): number {
+  const v = (lap * 360) / polePairs + frameAngle;
+  return ((v % 360) + 360) % 360;
+}

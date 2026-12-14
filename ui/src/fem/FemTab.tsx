@@ -13,10 +13,10 @@ import { LineChart } from "../charts/LineChart";
 import { Ctl, NumCtl, Status, Tile } from "../results/common";
 import type { Design, Evaluation, FemField } from "../types";
 import {
-  baseKey, decodeField, fluxLevels, frameKey, sequenceAngles, torqueStats,
-  type Decoded, type FemMode, type FrameInputs,
+  baseKey, decodeField, fluxLevels, frameKey, lapAngle, sequenceAngles, torqueStats,
+  type Decoded, type FemMode, type FrameInputs, type RotorGeom,
 } from "./femdata";
-import { FemMap, type View } from "./FemMap";
+import { FemMap, type RotorOverlay, type View } from "./FemMap";
 
 interface Frame { angle: number; f: FemField; dec: Decoded }
 
@@ -84,10 +84,15 @@ function FemInner({ ev }: { ev: Evaluation }) {
   const [angle, setAngle] = useState(0);
   const [nFrames, setNFrames] = useState<"12" | "24" | "36">("24");
   const [lineCount, setLineCount] = useState<"24" | "32" | "40">("32");
-  const [show, setShow] = useState({ color: true, lines: true, outlines: true });
+  const [show, setShow] = useState({ color: true, lines: true, outlines: true, rotor: true });
   const [speed, setSpeed] = useState<"0.5" | "1" | "2">("1");
   const [playing, setPlaying] = useState(false);
   const [idx, setIdx] = useState(0);
+  // completed electrical periods of the running loop (0 .. p-1): the field repeats every period,
+  // so the frames are reused, but the rotor marker keeps going round the whole revolution
+  const [lap, setLap] = useState(0);
+  const lapRef = useRef(0);
+  lapRef.current = lap;
   const [hint, setHint] = useState(false);
 
   const inputs: FrameInputs = useMemo(
@@ -112,6 +117,7 @@ function FemInner({ ev }: { ev: Evaluation }) {
       setSeq(null);
       setPlaying(false);
       setIdx(0);
+      setLap(0);
     };
   }, [bk]);
   useEffect(() => () => seqAbort.current?.abort(), []);
@@ -126,6 +132,7 @@ function FemInner({ ev }: { ev: Evaluation }) {
     setHint(false);
     setPlaying(false);
     setIdx(0);
+    setLap(0);
     setSeq({ id, bk, angles, frames: [], running: true, error: null, t0: performance.now() });
     void (async () => {
       try {
@@ -149,7 +156,7 @@ function FemInner({ ev }: { ev: Evaluation }) {
     seqAbort.current?.abort();
     setSeq((s) => (s ? (s.frames.length ? { ...s, running: false } : null) : s));
   };
-  const discard = () => { seqAbort.current?.abort(); setSeq(null); setPlaying(false); setIdx(0); };
+  const discard = () => { seqAbort.current?.abort(); setSeq(null); setPlaying(false); setIdx(0); setLap(0); };
 
   // ---- single frame (only while no sequence is on screen) ----
   const [single, setSingle] = useState<{ key: string; fr: Frame } | null>(null);
@@ -178,15 +185,19 @@ function FemInner({ ev }: { ev: Evaluation }) {
     if (!playing || !canPlay) return;
     const T = 3000 / Number(speed);
     const start = performance.now() - (idxRef.current / nReady) * T;
+    const lap0 = lapRef.current;
     let raf = 0;
     const tick = (t: number) => {
-      const i = Math.floor((((t - start) / T) % 1) * nReady);
+      const u = Math.max(0, (t - start) / T);
+      const i = Math.floor((u % 1) * nReady);
+      const l = (lap0 + Math.floor(u)) % p;
+      if (l !== lapRef.current) { lapRef.current = l; setLap(l); }
       if (i !== idxRef.current && i >= 0 && i < nReady) { idxRef.current = i; setIdx(i); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, canPlay, nReady, speed]);
+  }, [playing, canPlay, nReady, speed, p]);
 
   // ---- what is on screen ----
   const seqFrame = live && nReady ? live.frames[Math.min(idx, nReady - 1)] : null;
@@ -202,6 +213,14 @@ function FemInner({ ev }: { ev: Evaluation }) {
   }, [ev.radii.R_s, Q]);
 
   const f = frame?.f;
+  // where the rotor really is: lap-aware during an animation, the requested angle for a single frame
+  const rotorDeg = seqFrame ? lapAngle(p, lap, seqFrame.angle) : f ? lapAngle(p, 0, f.rotor_angle_deg) : 0;
+  const rotorGeom: RotorGeom = useMemo(() => ({
+    poles: design.geometry.poles, inner: design.geometry.rotor_type === "inner", arcRatio: design.geometry.magnet_arc_ratio,
+    rMagGap: ev.radii.R_m * 1e3, rMagIron: ev.radii.R_r * 1e3, rYoke: ev.radii.R_rotor_back * 1e3,
+  }), [design.geometry.poles, design.geometry.rotor_type, design.geometry.magnet_arc_ratio, ev.radii]);
+  const rotor: RotorOverlay = useMemo(() => ({ geom: rotorGeom, angleDeg: rotorDeg }), [rotorGeom, rotorDeg]);
+  const ringName = design.geometry.rotor_type === "outer" ? "outer magnet ring" : "rotor";
   const iShown = mode === "open" ? 0 : iPeak ?? design.drive.i_max;
   const complete = !!live && !live.running && nReady === live.angles.length;
   const tq = live ? live.frames.map((x) => x.f.torque_Nm) : [];
@@ -282,7 +301,7 @@ function FemInner({ ev }: { ev: Evaluation }) {
                 disabled={nReady < 2} aria-label="Rotor angle of the frame shown"
                 onChange={(e) => { setPlaying(false); setIdx(Number(e.target.value)); }} />
             </label>
-            <span className="ctl"><b className="num">{fmt(seqFrame?.angle ?? 0, 3)}°</b> mech</span>
+            <span className="ctl" title="Where the rotor is in its revolution"><b className="num" data-testid="fem-rotor-angle">{fmt(rotorDeg, 3)}°</b> mech</span>
             {!live?.running && <button type="button" className="btn" onClick={discard} title="Go back to a single frame at any rotor angle">Single frame</button>}
           </>
         )}
@@ -321,25 +340,33 @@ function FemInner({ ev }: { ev: Evaluation }) {
                 {stale && <span className="hint"> <span className="spinner" /> solving…</span>}
               </div>
               <div className="fem-card-sub">
-                Rotor at {fmt(f.rotor_angle_deg, 3)}° mechanical{mode !== "open" && <> · phase currents A {fmt(f.currents_A[0], 3)}, B {fmt(f.currents_A[1], 3)}, C {fmt(f.currents_A[2], 3)} A</>}
+                Rotor at {fmt(rotorDeg, 3)}° mechanical{mode !== "open" && <> · phase currents A {fmt(f.currents_A[0], 3)}, B {fmt(f.currents_A[1], 3)}, C {fmt(f.currents_A[2], 3)} A</>}
                 {" "}· highest flux density {fmt(f.b_max_T, 3)} T{f.b_max_T > f.b_scale_T ? ` (colours stop at ${f.b_scale_T} T)` : ""}
               </div>
               <div className="fem-toggles" style={{ marginBottom: 8 }}>
                 <Toggle checked={show.lines} onChange={(v) => setShow({ ...show, lines: v })} label="Flux lines" />
                 <Toggle checked={show.color} onChange={(v) => setShow({ ...show, color: v })} label="Flux density colour" />
                 <Toggle checked={show.outlines} onChange={(v) => setShow({ ...show, outlines: v })} label="Part outlines" />
+                <Toggle checked={show.rotor} onChange={(v) => setShow({ ...show, rotor: v })} label="Rotor motion" />
                 <Ctl label="Lines">
                   <Segmented value={lineCount} onChange={setLineCount} options={[{ value: "24", label: "Fewer" }, { value: "32", label: "Normal" }, { value: "40", label: "More" }]} />
                 </Ctl>
               </div>
               <FemMap testId="chart-fem-map" frame={frame.dec} outerRadiusMm={f.outer_radius_m * 1e3} levels={levels} theme={theme}
-                show={show} gapView={gapView} dimmed={stale} />
+                show={show} gapView={gapView} rotor={rotor} dimmed={stale} />
               <div className="fem-legend">
                 <span><i className="sw" />flux line: the same amount of flux passes between any two neighbours, so crowded lines mean a strong field</span>
                 <span><i className="sw thin" />outline of iron, magnets and coils</span>
+                {show.rotor && (
+                  <>
+                    <span><i className="dot mark" />marker fixed to the {ringName} at magnet 1; the trail shows how far it has turned since 0° (dashed tick)</span>
+                    <span><i className="sq n" /><i className="sq s" />magnet poles facing the air gap, north / south</span>
+                  </>
+                )}
               </div>
               <div className="hint" style={{ marginTop: 6 }}>
-                The line spacing is held fixed while the rotor turns, so frames compare directly. Values above {f.b_scale_T} T show as the top colour. Positive rotation is counter-clockwise. Model: {f.model}.
+                The line spacing is held fixed while the rotor turns, so frames compare directly.
+                {hasSeq && <> The field repeats exactly every electrical period ({fmt(period, 4)}° here, two magnets on), so the same {live?.angles.length} frames are replayed on every lap and the marker carries on: one full turn takes {p} loops.</>} Values above {f.b_scale_T} T show as the top colour. Positive rotation is counter-clockwise. Model: {f.model}.
               </div>
             </div>
 

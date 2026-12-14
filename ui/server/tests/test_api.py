@@ -236,6 +236,60 @@ def test_fem_modes_and_rotation():
         api.fem_field(d, 0.0, "nope")
 
 
+@pytest.mark.parametrize("i", [0, 1], ids=[IDS[0], IDS[1]])
+def test_fem_rotor_overlay_matches_solution(i):
+    """The FEM tab draws the magnets and a rotor marker from geometry (femdata.rotorPoles):
+    magnet k centred at alpha + k * pole pitch, gap face north iff (k even) == inner rotor.
+    Check that rule against the solved field, for an outer and an inner rotor."""
+    d = DESIGNS[i]
+    g, rad = d["geometry"], api.evaluate(d)["radii"]
+    inner, P = g["rotor_type"] == "inner", g["poles"]
+    alpha = 7.0
+    r = api.fem_field(d, alpha, "open", n=256)
+    _, a, reg = _decode(r)
+    n, ext = r["n"], r["extent_m"]
+    h = 2 * ext / (n - 1)
+
+    def at(img, x, y):                               # bilinear sample, row 0 at y = +extent
+        fi, fj = (x + ext) / h, (ext - y) / h
+        i0, j0 = int(np.floor(fi)), int(np.floor(fj))
+        u, v = fi - i0, fj - j0
+        return ((1 - u) * (1 - v) * img[j0, i0] + u * (1 - v) * img[j0, i0 + 1]
+                + (1 - u) * v * img[j0 + 1, i0] + u * v * img[j0 + 1, i0 + 1])
+
+    def region(rr, th):
+        fi, fj = (rr * np.cos(th) + ext) / h, (ext - rr * np.sin(th)) / h
+        return reg[int(round(fj)), int(round(fi))]
+
+    pitch = 2 * np.pi / P
+    r_mag = 0.5 * (rad["R_m"] + rad["R_r"])
+    r_gap = 0.5 * (rad["R_m"] + rad["R_s"])
+    dth = 0.15 * pitch
+    for k in range(P):
+        th = np.radians(alpha) + k * pitch
+        assert region(r_mag, th) == 3                       # a magnet where the overlay draws magnet k
+        assert region(r_mag, th + 0.5 * pitch) == 0         # and air between magnets (arc ratio 0.85)
+        # B_r = (1/r) dA/dtheta; a north face toward the gap sends flux into the gap
+        br = (at(a, r_gap * np.cos(th + dth), r_gap * np.sin(th + dth))
+              - at(a, r_gap * np.cos(th - dth), r_gap * np.sin(th - dth))) / (2 * dth * r_gap)
+        north = (k % 2 == 0) == inner                       # the overlay's rule
+        flux_into_gap = br > 0 if inner else br < 0
+        assert flux_into_gap == north, (k, br)
+
+
+def test_fem_field_repeats_every_electrical_period():
+    """The FEM tab replays one electrical period of frames on every lap of a revolution;
+    that is exact only if the field at alpha + 360/p equals the field at alpha."""
+    d = DESIGNS[1]
+    per = 720.0 / d["geometry"]["poles"]
+    b0, a0, r0 = _decode(api.fem_field(d, 11.0, "load", n=160))
+    b1, a1, r1 = _decode(api.fem_field(d, 11.0 + per, "load", n=160))
+    inside = (r0 != 255) & (r1 != 255)
+    assert (r0 != r1).mean() < 0.01                         # same materials (pixel edges aside)
+    assert np.abs(a0 - a1)[inside].max() < 0.01 * np.abs(a0).max()
+    assert np.abs(b0 - b1)[inside & (r0 == r1)].mean() < 0.01
+
+
 def test_fem_currents_match_core_fem_convention():
     from motorlab.fem import MotorFEM
     d = DESIGNS[1]

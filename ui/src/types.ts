@@ -369,6 +369,60 @@ export interface FemField {
   mesh: { nodes: number; triangles: number; sectors: number };
 }
 
+export interface Fem3dPart {
+  n_vertices: number;
+  n_triangles: number;
+  n_triangles_mid: number;
+  pos: string; // base64 little-endian float32[3 n_vertices], metres, stator frame, z along the shaft
+  b: string; // base64 uint8[n_vertices]; 255 = b_scale_T
+  tri: string; // base64 little-endian uint32[3 n_triangles]
+  tri_mid: string; // faces in the mirror plane z = 0 (half models)
+}
+
+/** One 3-D field solution (motorlab.fem3d) with the surface of the solid parts. */
+export interface Fem3dResult {
+  model: string;
+  mode: "open" | "load";
+  rotor_angle_deg: number;
+  gamma_deg: number;
+  i_peak_A: number;
+  currents_A: number[];
+  torque_Nm: number;
+  flux_linkage_Wb: number[];
+  converged: boolean;
+  iterations: number;
+  solve_time_s: number;
+  iron: Record<string, number>;
+  tooth_profile: { z_mm: number[]; B_T: number[] };
+  mesh: Record<string, unknown> & { dofs: number; tetrahedra: number; levels: number };
+  end_effects: null | {
+    flux_factor: number; L_end: number; L_sync_3d: number; L_sync_no_ends: number;
+    torque_factor?: number; torque_3d?: number; torque_no_ends?: number; i_q?: number;
+    B_tooth_mid_stack: number; B_tooth_stack_end: number;
+  };
+  end_effects_note: string | null;
+  quality: "fast" | "fine";
+  overhang_mm: number;
+  cut_start_deg: number;
+  cut_deg: number;
+  mirror: boolean; // true: the parts cover z >= 0 only
+  b_scale_T: number;
+  parts: Partial<Record<"stator" | "rotor" | "magnet", Fem3dPart>>;
+  stack_length_m: number;
+  outer_radius_m: number;
+}
+
+export interface Fem3dStatus {
+  state: "running" | "done" | "error";
+  step: number;
+  steps: number;
+  stage: string;
+  elapsed_s: number;
+  stage_elapsed_s: number;
+  result?: Fem3dResult;
+  error?: string;
+}
+
 /** motorlab.buildkit.winding_plan output; only the parts the UI relies on are typed. */
 export interface BuildPlan {
   summary: Record<string, unknown>;

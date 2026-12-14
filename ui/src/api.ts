@@ -1,5 +1,5 @@
 import type {
-  BuildFiles, BuildPlanResult, OptResults, OptSchema, OptSpecInfo, OptStart, OptStatus, OptStudies, Catalog, ComboRow, FemField, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
+  BuildFiles, BuildPlanResult, OptResults, OptSchema, OptSpecInfo, OptStart, OptStatus, OptStudies, Catalog, ComboRow, FemField, Fem3dStatus, Design, EfficiencyMap, Evaluation, FieldResult, OperatingPoint, Waveforms,
 } from "./types";
 import { isPreview, previewCall } from "./preview";
 
@@ -50,6 +50,9 @@ export const api = {
     call<EfficiencyMap>("efficiency_map", { design, ...o }, s),
   femField: (design: Design, o: { rotor_angle_deg?: number; mode?: "open" | "load" | "armature"; i_peak?: number; gamma_deg?: number; n?: number } = {}, s?: AbortSignal) =>
     call<FemField>("fem_field", { design, ...o }, s),
+  fem3dStart: (design: Design, o: { mode?: "open" | "load"; i_peak?: number; gamma_deg?: number; rotor_angle_deg?: number; overhang_mm?: number; quality?: "fast" | "fine"; compare?: boolean; cut_start_deg?: number; cut_deg?: number } = {}, s?: AbortSignal) =>
+    call<{ job: string }>("fem3d_start", { design, ...o }, s),
+  fem3dStatus: (job: string, s?: AbortSignal) => call<Fem3dStatus>("fem3d_status", { job }, s),
   buildPlan: (design: Design, o: { naming?: "ABC" | "UVW" | "RST" } = {}, s?: AbortSignal) =>
     call<BuildPlanResult>("build_plan", { design, ...o }, s),
   buildFiles: (design: Design, o: { naming?: "ABC" | "UVW" | "RST" } = {}, s?: AbortSignal) =>

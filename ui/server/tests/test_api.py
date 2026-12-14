@@ -1,4 +1,5 @@
 """Tests of the UI bridge: JSON validity, contract keys, and consistency with the core."""
+import base64
 import copy
 import json
 import sys
@@ -397,3 +398,40 @@ def test_opt_run_to_candidates_the_viewer_can_open(tmp_path, monkeypatch):
         assert time.time() < deadline
         time.sleep(1.0)
     assert len(api.call_route("opt_studies", {})["data"]["studies"][0]["runs"]) == 2
+
+
+def test_fem3d_job_runs_and_caches_the_solution():
+    """3-D field job: progress states, strict JSON, decodable surface, and a cached re-cut."""
+    d = DESIGNS[0]
+
+    def run(**kw):
+        r = api.call_route("fem3d_start", {"design": d, "compare": False, **kw})
+        assert r["ok"], r
+        t0 = time.time()
+        while True:
+            s = api.call_route("fem3d_status", {"job": r["data"]["job"]})["data"]
+            assert s["state"] != "error", s
+            assert 0 <= s["step"] <= 4 and s["stage"]
+            if s["state"] == "done":
+                return strict(s)["result"], time.time() - t0
+            assert time.time() - t0 < 300
+            time.sleep(0.2)
+
+    res, _ = run(mode="open", cut_deg=90.0)
+    assert res["converged"] and res["mirror"] and res["end_effects"] is None
+    for name in ("stator", "rotor", "magnet"):
+        p = res["parts"][name]
+        pos = np.frombuffer(base64.b64decode(p["pos"]), "<f4").reshape(-1, 3)
+        tri = np.frombuffer(base64.b64decode(p["tri"]), "<u4")
+        b = np.frombuffer(base64.b64decode(p["b"]), np.uint8)
+        assert len(pos) == p["n_vertices"] == len(b) and len(tri) == 3 * p["n_triangles"] and tri.max() < len(pos)
+        assert np.hypot(pos[:, 0], pos[:, 1]).max() <= res["outer_radius_m"] * 1.001
+        assert pos[:, 2].min() >= 0 and pos[:, 2].max() <= res["stack_length_m"] / 2 + 1e-9
+    # magnets carry about their working flux density; nothing is stuck at the ends of the scale
+    bm = np.frombuffer(base64.b64decode(res["parts"]["magnet"]["b"]), np.uint8) / 255 * res["b_scale_T"]
+    assert 0.5 < np.median(bm) < 1.4
+    res2, dt = run(mode="open", cut_deg=180.0)                     # same solution, other cut: from the cache
+    assert dt < 5.0 and res2["solve_time_s"] == res["solve_time_s"]
+    assert res2["parts"]["stator"]["n_triangles"] < res["parts"]["stator"]["n_triangles"]
+    assert not api.call_route("fem3d_start", {"design": d, "mode": "armature"})["ok"]
+    assert not api.call_route("fem3d_status", {"job": "nope"})["ok"]

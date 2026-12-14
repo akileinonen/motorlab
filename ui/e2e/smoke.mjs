@@ -405,6 +405,27 @@ if (!DEMO) {
   await shot("08-fem");
   check("FEM animation computed with a torque curve", (await count(tid("chart-fem-torque"))) === 1);
 
+  // 3D field: background job with progress, then the cut-open picture
+  await page.click(tid("tab-fem3d"));
+  await page.click(tid("fem3d-solve"));
+  await page.waitForSelector(tid("fem3d-progress"), { timeout: 10000 });
+  await page.waitForSelector(`${tid("fem3d-view")} canvas`, { timeout: 180000 });
+  await page.waitForFunction(() => /%/.test(document.querySelector('[data-testid="stat-fem3d-flux"]')?.textContent ?? ""), null, { timeout: 10000 });
+  const flux3d = await page.textContent(tid("stat-fem3d-flux"));
+  const ff = Number((flux3d.match(/([\d.]+) ×/) ?? [])[1]);
+  check("3D field solved; end effect on flux is a few percent at most", ff > 0.9 && ff < 1.0, flux3d);
+  await page.locator(tid("fem3d-view")).scrollIntoViewIfNeeded();
+  const box3 = await page.locator(tid("fem3d-view")).boundingBox();
+  let tip3 = null;
+  for (let i = 0; i < 40 && !tip3; i++) {
+    await page.mouse.move(box3.x + box3.width * (0.2 + 0.015 * i), box3.y + box3.height * 0.5);
+    await page.waitForTimeout(40);
+    tip3 = await page.evaluate(() => document.querySelector(".f3-tip")?.textContent ?? null);
+  }
+  check("3D view reads flux density under the pointer", !!tip3 && / T at z = /.test(tip3), tip3 ?? "no readout");
+  await page.waitForTimeout(300);
+  await shot("08b-fem3d");
+
   await page.click(tid("tab-build"));
   await page.waitForSelector(`${tid("build-winding-svg")} svg`, { timeout: 20000 });
   await page.click(tid("build-generate"));

@@ -299,3 +299,37 @@ def test_skew_factor(fem3):
         ps = f.to_dq(a, f.solve(a).flux_linkage)[0]
         x = f.p * np.deg2rad(skew) / 2
         assert abs(ps / p0 - np.sin(x) / x) < 6e-3
+
+
+def test_field_surface_is_closed_and_has_the_part_volumes():
+    """Display surface: every part is a closed, outward-oriented surface whose enclosed
+    volume is the part's volume, with and without a cut-away wedge."""
+    m = make_machine()
+    f = MotorFEM3D(m, MeshParams.fast())
+    sol = f.solve(0.03)
+    g = m.geom
+    full = None
+    for cut in (None, (0.0, np.pi / 2)):
+        r = f.field_surface(sol, cut)
+        assert r["mirror"] and set(r["parts"]) == {"stator", "rotor", "magnet"}
+        vols = {}
+        for name, p in r["parts"].items():
+            P = p["pos"].astype(float)
+            F = np.concatenate([p["tri"], p["tri_mid"]]).astype(int)
+            E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+            fwd = set(map(tuple, E))
+            assert len(fwd) == len(E) and all((b, a) in fwd for a, b in fwd), name      # closed and consistently wound
+            vols[name] = np.einsum("ij,ij->i", P[F[:, 0]], np.cross(P[F[:, 1]], P[F[:, 2]])).sum() / 6
+            assert vols[name] > 0                                                         # outward
+            assert 0.0 <= p["b"].min() and p["b"].max() < 4.0
+        if cut is None:
+            full = vols
+            sel = f.region == 2                                                           # rotor iron
+            assert vols["rotor"] == pytest.approx(f.n_sec * f.static.vol[sel].sum(), rel=1e-5)
+            r_o = g.R_m - g.magnet_thickness if g.rotor_type == "inner" else None
+            if r_o is not None:
+                exact = np.pi * (r_o ** 2 - (r_o - g.rotor_yoke) ** 2) * g.stack_length / 2
+                assert vols["rotor"] == pytest.approx(exact, rel=2e-3)                    # chords for arcs
+        else:
+            for name in vols:
+                assert vols[name] == pytest.approx(0.75 * full[name], rel=0.03)           # a quarter removed

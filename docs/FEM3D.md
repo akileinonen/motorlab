@@ -30,6 +30,7 @@ oc  = fem.open_circuit(); cog = fem.cogging(); ld = fem.load(i_peak=10.0)
 ind = fem.inductances(i_q=10.0)                # frozen permeability, 3-D
 sol = fem.solve(alpha=0.01, currents=(5.0, -2.5, -2.5))
 fem.iron_flux_densities(sol); fem.demagnetization(sol); fem.axial_profile(sol)
+fem.field_surface(sol, cut=(0.0, 1.5708))      # closed surface of iron and magnets with |B|, for 3-D display
 ```
 
 ```

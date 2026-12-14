@@ -11,6 +11,7 @@ import { FieldTab } from "./results/FieldTab";
 import { EfficiencyTab } from "./results/EfficiencyTab";
 import { OperatingPointTab } from "./results/OperatingPointTab";
 import { FemTab } from "./fem/FemTab";
+import { Fem3dTab } from "./fem3d/Fem3dTab";
 import { BuildTab } from "./build/BuildTab";
 import { DesignerTab } from "./designer/DesignerTab";
 import type { Design } from "./types";
@@ -39,6 +40,7 @@ const TABS: { id: ResultsTab; label: string; title: string }[] = [
   { id: "torque", label: "Torque", title: "Torque over one electrical period, ripple and cogging" },
   { id: "field", label: "Field", title: "Air-gap field and tooth flux (analytic model)" },
   { id: "fem", label: "Flux lines (FEM)", title: "Finite-element field solution of the cross-section" },
+  { id: "fem3d", label: "3D field", title: "3D finite-element field: stack ends, end turns, magnet overhang" },
   { id: "efficiency", label: "Efficiency map", title: "Efficiency over speed and torque" },
   { id: "operating", label: "Operating point", title: "Everything at one speed and torque" },
   { id: "build", label: "Build files", title: "Drawings, winding sheet and files for making the motor" },
@@ -80,7 +82,7 @@ function About(props: { onClose: () => void }) {
         <dt>North and south</dt>
         <dd>A magnet is named by the pole on the face that looks at the air gap. Colors always come with a letter or a label.</dd>
         <dt>How results are computed</dt>
-        <dd>Summary, Back-EMF, Torque, Field, Efficiency map and Operating point are fast analytic estimates (magnetic circuit with saturation and slotting corrections). Expect roughly ±10 % on a well-proportioned motor. The Flux lines (FEM) tab solves the 2D field with finite elements, which is slower and is the reference to trust when the two disagree. End effects and manufacturing tolerances are in neither.</dd>
+        <dd>Summary, Back-EMF, Torque, Field, Efficiency map and Operating point are fast analytic estimates (magnetic circuit with saturation and slotting corrections). Expect roughly ±10 % on a well-proportioned motor. The Flux lines (FEM) tab solves the 2D field with finite elements, which is slower and is the reference to trust when the two disagree. The 3D field tab solves the whole motor in 3D and adds what happens at the stack ends: flux lost there, end-turn inductance and magnet overhang. Manufacturing tolerances are in none of them.</dd>
         <dt>Keys</dt>
         <dd>Ctrl+Z undo, Ctrl+Shift+Z redo. In the 3D view: drag to orbit, wheel to zoom, right-drag to pan, click a part to select it.</dd>
       </dl>
@@ -367,6 +369,7 @@ export function App() {
               {tab === "efficiency" && <EfficiencyTab />}
               {tab === "operating" && <OperatingPointTab />}
               {tab === "fem" && <FemTab />}
+              {tab === "fem3d" && <Fem3dTab />}
               {tab === "build" && <BuildTab />}
               {tab === "designer" && <DesignerTab />}
             </div>

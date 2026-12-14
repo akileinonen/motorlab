@@ -224,6 +224,40 @@ two 3-D models on the same mesh.
   factor predicts (table above); the 3-D model adds the interaction with end
   effects and saturation along the stack.
 
+## Inspecting a solution (`motorlab.fem3d.post`)
+
+```python
+from motorlab.fem3d import post
+fr = post.FieldFrame.from_solution(sol)          # compact copy of the element fields
+post.region_stats(fem, fr)                       # mean, 99 % level and peak |B|, lowest mu_r per region
+post.slice_values(fem, fr)                       # |B|, |H|, mu_r per mesh layer and cross-section triangle
+post.write_vtu(fem, fr, "field.vtu")             # every tetrahedron with B, H, mu_r, region, for ParaView
+smp = post.FieldSampler(fem, fr); B, ok = smp.B(points)          # field vector at any points
+lines = post.trace_lines(smp, post.seed_points(fem, sol.alpha))  # flux lines
+```
+
+Statistics, slices and the export are the element values, unchanged.  The
+point sampler and the flux lines need a continuous field, so they use nodal
+values (volume-weighted mean of the elements around each node) interpolated
+linearly in each prism of the extrusion.  Two things to know about that:
+
+* Element values of B in iron scatter by about 0.08 T (median, test machine)
+  between the three tetrahedra of one prism.  This is the price of a scalar
+  potential with first-order elements: H is accurate, and B = mu H amplifies
+  its noise where mu is large.  Averages over a region are unaffected (the
+  flux linkage agrees with 2-D to 0.5 %), but a single element's value is
+  not a reliable peak: use the 99 % level in `region_stats`.
+* The nodal field smooths the jump of tangential B across an iron surface
+  over one element and is not exactly divergence-free.  Flux lines are
+  integrated with the midpoint rule from seeds in the air gap; all lines
+  started at mid-stack return to within 3.5 % of the outer radius of their
+  start and stay in the mirror plane to round-off (`tests/fem3d/test_fem3d_post.py`).
+  Their spacing does not measure flux; their colour in the UI is |B|.
+
+The export holds one periodic sector and, for unskewed models, the upper half
+of the length; the sliding band (one layer of air elements in the gap) is not
+written.
+
 ## Speed
 
 4-core cloud CPU, Pardiso, test machine, fast cross-section mesh with 11

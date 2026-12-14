@@ -375,25 +375,41 @@ export interface Fem3dPart {
   n_triangles_mid: number;
   pos: string; // base64 little-endian float32[3 n_vertices], metres, stator frame, z along the shaft
   b: string; // base64 uint8[n_vertices]; 255 = b_scale_T
-  tri: string; // base64 little-endian uint32[3 n_triangles]
+  h: string; // uint8, logarithmic over h_log_range (log10 A/m)
+  mu: string; // uint8, logarithmic over mu_log_range (log10 mu_r)
+  tri: string; // base64 little-endian uint32[3 n_triangles], counter-clockwise seen from outside
   tri_mid: string; // faces in the mirror plane z = 0 (half models)
 }
 
-/** One 3-D field solution (motorlab.fem3d) with the surface of the solid parts. */
-export interface Fem3dResult {
+export interface Fem3dLines {
+  n_lines: number;
+  n_points: number;
+  bound_m: number; // int16 32767 = this many metres
+  pos: string; // base64 little-endian int16[3 n_points]
+  b: string; // base64 uint8[n_points]; 255 = b_scale_T
+  start: string; // base64 uint32[n_lines + 1]: first point of each line
+}
+
+export interface Fem3dRegionStat { region: string; B_mean: number; B_max: number; B_p99: number; mu_r_min: number; volume_m3: number }
+
+/** Everything about a 3-D job that does not change from frame to frame. */
+export interface Fem3dMeta {
   model: string;
   mode: "open" | "load";
-  rotor_angle_deg: number;
   gamma_deg: number;
   i_peak_A: number;
-  currents_A: number[];
-  torque_Nm: number;
-  flux_linkage_Wb: number[];
-  converged: boolean;
-  iterations: number;
-  solve_time_s: number;
-  iron: Record<string, number>;
-  tooth_profile: { z_mm: number[]; B_T: number[] };
+  quality: "fast" | "fine";
+  overhang_mm: number;
+  n_frames: number;
+  period_deg: number; // one electrical period in mechanical degrees: the span of an animation
+  mirror: boolean; // true: the solved parts cover z >= 0 only
+  skewed: boolean;
+  lines: boolean;
+  b_scale_T: number;
+  h_log_range: [number, number];
+  mu_log_range: [number, number];
+  stack_length_m: number;
+  outer_radius_m: number;
   mesh: Record<string, unknown> & { dofs: number; tetrahedra: number; levels: number };
   end_effects: null | {
     flux_factor: number; L_end: number; L_sync_3d: number; L_sync_no_ends: number;
@@ -401,26 +417,55 @@ export interface Fem3dResult {
     B_tooth_mid_stack: number; B_tooth_stack_end: number;
   };
   end_effects_note: string | null;
-  quality: "fast" | "fine";
-  overhang_mm: number;
+  slice: {
+    n_nodes: number; n_triangles: number;
+    x: string; y: string; // float32[n_nodes], metres, each body in its own frame
+    tri: string; // uint32[3 n_triangles]
+    node_rotor: string; // uint8[n_nodes]: 1 = turns with the rotor
+    region?: string; // uint8[n_layers * n_triangles]: material of each prism
+    z_m: number[]; // layer boundaries
+    n_sectors: number;
+    region_names: Record<string, string>;
+  };
+}
+
+/** One solved rotor position. */
+export interface Fem3dFrame {
+  index: number;
+  rotor_angle_deg: number;
+  currents_A: number[];
+  torque_Nm: number;
+  flux_linkage_Wb: number[];
+  converged: boolean;
+  iterations: number;
+  solve_time_s: number;
+  iron: Record<string, number>;
+  regions: Fem3dRegionStat[];
+  tooth_profile: { z_mm: number[]; B_T: number[] };
+  lines: Fem3dLines;
+  slice: { b: string; h: string; mu: string }; // uint8[n_layers * n_triangles] each
   cut_start_deg: number;
   cut_deg: number;
-  mirror: boolean; // true: the parts cover z >= 0 only
-  b_scale_T: number;
   parts: Partial<Record<"stator" | "rotor" | "magnet", Fem3dPart>>;
-  stack_length_m: number;
-  outer_radius_m: number;
 }
 
 export interface Fem3dStatus {
   state: "running" | "done" | "error";
   step: number;
-  steps: number;
   stage: string;
+  compare: boolean;
+  frames_ready: number;
+  n_frames: number;
   elapsed_s: number;
   stage_elapsed_s: number;
-  result?: Fem3dResult;
+  meta: Fem3dMeta | null;
   error?: string;
+}
+
+export interface Fem3dProbe {
+  x_mm: number; y_mm: number; z_mm: number;
+  B_T: [number, number, number];
+  B_abs_T: number; B_radial_T: number; B_tangential_T: number; B_axial_T: number;
 }
 
 /** motorlab.buildkit.winding_plan output; only the parts the UI relies on are typed. */

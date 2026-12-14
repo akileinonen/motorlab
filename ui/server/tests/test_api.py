@@ -400,38 +400,104 @@ def test_opt_run_to_candidates_the_viewer_can_open(tmp_path, monkeypatch):
     assert len(api.call_route("opt_studies", {})["data"]["studies"][0]["runs"]) == 2
 
 
-def test_fem3d_job_runs_and_caches_the_solution():
-    """3-D field job: progress states, strict JSON, decodable surface, and a cached re-cut."""
+def _fem3d_wait(job):
+    t0 = time.time()
+    seen = set()
+    while True:
+        s = api.call_route("fem3d_status", {"job": job})["data"]
+        assert s["state"] != "error", s
+        seen.add(s["frames_ready"])
+        if s["state"] == "done":
+            return strict(s), seen
+        assert time.time() - t0 < 600
+        time.sleep(0.2)
+
+
+def test_fem3d_frames_lines_slices_probe_and_export():
+    """3-D job over three rotor positions: strict JSON, decodable surfaces, flux lines and
+    slices per frame, a cached re-cut, the point probe and the ParaView export."""
     d = DESIGNS[0]
+    args = {"design": d, "mode": "load", "frames": 3, "compare": False}
+    r = api.call_route("fem3d_start", args)
+    assert r["ok"], r
+    job = r["data"]["job"]
+    st, _ = _fem3d_wait(job)
+    meta = st["meta"]
+    assert st["frames_ready"] == st["n_frames"] == 3 and meta["mirror"] and meta["lines"] and meta["end_effects"] is None
+    assert meta["period_deg"] == pytest.approx(360 / (d["geometry"]["poles"] / 2))
+    assert api.call_route("fem3d_start", args)["data"]["job"] == job             # same inputs: the same job again
+    sl = meta["slice"]
+    nt, nlay = sl["n_triangles"], len(sl["z_m"]) - 1
+    assert len(base64.b64decode(sl["region"])) == nt * nlay
+    assert len(np.frombuffer(base64.b64decode(sl["x"]), "<f4")) == sl["n_nodes"]
 
-    def run(**kw):
-        r = api.call_route("fem3d_start", {"design": d, "compare": False, **kw})
-        assert r["ok"], r
-        t0 = time.time()
-        while True:
-            s = api.call_route("fem3d_status", {"job": r["data"]["job"]})["data"]
-            assert s["state"] != "error", s
-            assert 0 <= s["step"] <= 4 and s["stage"]
-            if s["state"] == "done":
-                return strict(s)["result"], time.time() - t0
-            assert time.time() - t0 < 300
-            time.sleep(0.2)
-
-    res, _ = run(mode="open", cut_deg=90.0)
-    assert res["converged"] and res["mirror"] and res["end_effects"] is None
-    for name in ("stator", "rotor", "magnet"):
-        p = res["parts"][name]
-        pos = np.frombuffer(base64.b64decode(p["pos"]), "<f4").reshape(-1, 3)
-        tri = np.frombuffer(base64.b64decode(p["tri"]), "<u4")
-        b = np.frombuffer(base64.b64decode(p["b"]), np.uint8)
-        assert len(pos) == p["n_vertices"] == len(b) and len(tri) == 3 * p["n_triangles"] and tri.max() < len(pos)
-        assert np.hypot(pos[:, 0], pos[:, 1]).max() <= res["outer_radius_m"] * 1.001
-        assert pos[:, 2].min() >= 0 and pos[:, 2].max() <= res["stack_length_m"] / 2 + 1e-9
-    # magnets carry about their working flux density; nothing is stuck at the ends of the scale
-    bm = np.frombuffer(base64.b64decode(res["parts"]["magnet"]["b"]), np.uint8) / 255 * res["b_scale_T"]
+    frames = [strict(api.call_route("fem3d_frame", {"job": job, "index": i, "cut_deg": 90.0})["data"]) for i in range(3)]
+    ang = [f["rotor_angle_deg"] for f in frames]
+    assert np.allclose(np.diff(ang), meta["period_deg"] / 3)
+    cur = np.array([f["currents_A"] for f in frames])
+    assert np.allclose(cur.sum(axis=1), 0, atol=1e-9) and np.abs(cur[0] - cur[1]).max() > 1.0   # currents follow the rotor
+    for f in frames:
+        assert f["converged"] and f["torque_Nm"] > 0
+        for name in ("stator", "rotor", "magnet"):
+            p = f["parts"][name]
+            pos = np.frombuffer(base64.b64decode(p["pos"]), "<f4").reshape(-1, 3)
+            tri = np.frombuffer(base64.b64decode(p["tri"]), "<u4")
+            assert len(pos) == p["n_vertices"] and len(tri) == 3 * p["n_triangles"] and tri.max() < len(pos)
+            for key in ("b", "h", "mu"):
+                assert len(base64.b64decode(p[key])) == p["n_vertices"]
+            assert np.hypot(pos[:, 0], pos[:, 1]).max() <= meta["outer_radius_m"] * 1.001
+            assert pos[:, 2].min() >= 0 and pos[:, 2].max() <= meta["stack_length_m"] / 2 + 1e-9
+        ln = f["lines"]
+        start = np.frombuffer(base64.b64decode(ln["start"]), "<u4")
+        pts = np.frombuffer(base64.b64decode(ln["pos"]), "<i2").reshape(-1, 3) * ln["bound_m"] / 32767
+        assert ln["n_lines"] > 20 and len(start) == ln["n_lines"] + 1 and start[-1] == ln["n_points"] == len(pts)
+        assert np.hypot(pts[:, 0], pts[:, 1]).max() < 1.3 * meta["outer_radius_m"]
+        for key in ("b", "h", "mu"):
+            assert len(base64.b64decode(f["slice"][key])) == nt * nlay
+        names = [r["region"] for r in f["regions"]]
+        assert "Tooth bodies" in names and "Magnets" in names
+    # the magnets turn with the rotor: their surface differs between frames, the stator's does not
+    assert frames[0]["parts"]["stator"]["pos"] == frames[1]["parts"]["stator"]["pos"]
+    assert frames[0]["parts"]["magnet"]["pos"] != frames[1]["parts"]["magnet"]["pos"]
+    bm = np.frombuffer(base64.b64decode(frames[0]["parts"]["magnet"]["b"]), np.uint8) / 255 * meta["b_scale_T"]
     assert 0.5 < np.median(bm) < 1.4
-    res2, dt = run(mode="open", cut_deg=180.0)                     # same solution, other cut: from the cache
-    assert dt < 5.0 and res2["solve_time_s"] == res["solve_time_s"]
-    assert res2["parts"]["stator"]["n_triangles"] < res["parts"]["stator"]["n_triangles"]
+    mu = np.frombuffer(base64.b64decode(frames[0]["parts"]["magnet"]["mu"]), np.uint8)
+    lo, hi = meta["mu_log_range"]
+    assert 10 ** (lo + np.median(mu) / 255 * (hi - lo)) == pytest.approx(1.05, abs=0.06)
+
+    t0 = time.time()
+    f2 = api.call_route("fem3d_frame", {"job": job, "index": 0, "cut_deg": 180.0})["data"]      # no new solve
+    assert time.time() - t0 < 5.0 and f2["solve_time_s"] == frames[0]["solve_time_s"]
+    assert f2["parts"]["stator"]["n_triangles"] < frames[0]["parts"]["stator"]["n_triangles"]
+
+    g = d["geometry"]
+    r_gap = (g["stator_gap_radius"] + (g["airgap"] / 2 if g.get("rotor_type") == "outer" else -g["airgap"] / 2)) * 1e3
+    pr = api.call_route("fem3d_probe", {"job": job, "index": 0, "x_mm": r_gap, "y_mm": 0.0, "z_mm": 1.0})
+    assert pr["ok"], pr
+    pr = strict(pr["data"])
+    assert pr["B_abs_T"] == pytest.approx(np.linalg.norm(pr["B_T"])) and 0.05 < pr["B_abs_T"] < 2.0
+    assert pr["B_radial_T"] == pytest.approx(pr["B_T"][0]) and abs(pr["B_axial_T"]) < 0.2 * pr["B_abs_T"]
+    assert not api.call_route("fem3d_probe", {"job": job, "index": 0, "x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0})["ok"]
+
+    ex = api.call_route("fem3d_export", {"job": job, "index": 2})
+    assert ex["ok"], ex
+    token, name = ex["data"]["url"].split("/")[2:]
+    path = api.build_file_path(token, name)
+    assert path is not None and path.stat().st_size == ex["data"]["bytes"] > 1e6
+    assert path.read_text()[:200].startswith('<?xml version="1.0"?>\n<VTKFile type="UnstructuredGrid"')
+    path.unlink()
+
+    assert not api.call_route("fem3d_frame", {"job": job, "index": 3})["ok"]
     assert not api.call_route("fem3d_start", {"design": d, "mode": "armature"})["ok"]
+    assert not api.call_route("fem3d_start", {"design": d, "frames": 0})["ok"]
     assert not api.call_route("fem3d_status", {"job": "nope"})["ok"]
+
+
+def test_fem3d_single_position_with_end_effects():
+    d = DESIGNS[0]
+    job = api.call_route("fem3d_start", {"design": d, "mode": "open", "lines": False})["data"]["job"]
+    st, _ = _fem3d_wait(job)
+    ee = st["meta"]["end_effects"]
+    assert st["n_frames"] == 1 and 0.95 < ee["flux_factor"] < 1.0 and ee["L_end"] > 0
+    f = api.call_route("fem3d_frame", {"job": job, "index": 0, "cut_deg": 0.0})["data"]
+    assert f["lines"]["n_lines"] == 0 and np.allclose(f["currents_A"], 0)

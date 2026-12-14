@@ -405,15 +405,17 @@ if (!DEMO) {
   await shot("08-fem");
   check("FEM animation computed with a torque curve", (await count(tid("chart-fem-torque"))) === 1);
 
-  // 3D field: background job with progress, then the cut-open picture
+  // 3D field: animation as a background job, flux lines, slice, probe
   await page.click(tid("tab-fem3d"));
-  await page.click(tid("fem3d-solve"));
+  await page.click(tid("fem3d-animate"));
   await page.waitForSelector(tid("fem3d-progress"), { timeout: 10000 });
   await page.waitForSelector(`${tid("fem3d-view")} canvas`, { timeout: 180000 });
-  await page.waitForFunction(() => /%/.test(document.querySelector('[data-testid="stat-fem3d-flux"]')?.textContent ?? ""), null, { timeout: 10000 });
+  await page.waitForFunction(() => /%/.test(document.querySelector('[data-testid="stat-fem3d-flux"]')?.textContent ?? ""), null, { timeout: 400000 });
   const flux3d = await page.textContent(tid("stat-fem3d-flux"));
   const ff = Number((flux3d.match(/([\d.]+) ×/) ?? [])[1]);
-  check("3D field solved; end effect on flux is a few percent at most", ff > 0.9 && ff < 1.0, flux3d);
+  check("3D animation solved; end effect on flux is a few percent at most", ff > 0.9 && ff < 1.0, flux3d);
+  check("3D animation has 12 frames and charts", /\/ 12/.test((await page.textContent(tid("fem3d-angle")).catch(() => "")) + (await page.locator(".transport").nth(0).textContent())) && (await count(tid("chart-fem3d-regions"))) === 1);
+  if ((await page.getAttribute(tid("fem3d-play"), "aria-pressed")) === "true") await page.click(tid("fem3d-play"));
   await page.locator(tid("fem3d-view")).scrollIntoViewIfNeeded();
   const box3 = await page.locator(tid("fem3d-view")).boundingBox();
   let tip3 = null;
@@ -423,8 +425,15 @@ if (!DEMO) {
     tip3 = await page.evaluate(() => document.querySelector(".f3-tip")?.textContent ?? null);
   }
   check("3D view reads flux density under the pointer", !!tip3 && / T at z = /.test(tip3), tip3 ?? "no readout");
-  await page.waitForTimeout(300);
-  await shot("08b-fem3d");
+  await shot("08b-fem3d-lines");
+  await page.click(`${tid("fem3d-slice")} input`);
+  await page.waitForTimeout(400);
+  await page.mouse.click(box3.x + box3.width * 0.5, box3.y + box3.height * 0.45);
+  await page.waitForFunction(() => /tangential/.test(document.querySelector('[data-testid="fem3d-probe"]')?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
+  const probe3 = await page.textContent(tid("fem3d-probe"));
+  check("3D probe returns the field vector at a clicked point", /\|B\| [\d.e-]+ T/.test(probe3), probe3);
+  check("3D region table lists the iron parts", /Tooth bodies/.test(await page.textContent(tid("fem3d-regions"))));
+  await shot("08c-fem3d-slice");
 
   await page.click(tid("tab-build"));
   await page.waitForSelector(`${tid("build-winding-svg")} svg`, { timeout: 20000 });

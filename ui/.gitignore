@@ -2,3 +2,5 @@ node_modules/
 *.tsbuildinfo
 e2e/out/
 preview/
+# the root .gitignore has "build/" for Python build output; this folder is source
+!/src/build/

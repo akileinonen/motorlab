@@ -20,3 +20,8 @@
 .fem-legend .sw.thin { border-top-width: 1px; opacity: 0.45; }
 .fem-card-title { font-weight: 600; }
 .fem-card-sub { color: var(--text-secondary); font-size: 12px; margin: 2px 0 8px; }
+.fem-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; margin-right: 5px; }
+.fem-legend .dot.mark { background: #f5b93b; border: 1px solid var(--border); }
+.fem-legend .sq { display: inline-block; width: 10px; height: 10px; vertical-align: middle; margin-right: 3px; border-radius: 2px; }
+.fem-legend .sq.n { background: #dc4a4b; }
+.fem-legend .sq.s { background: #3a7fd6; margin-right: 5px; }

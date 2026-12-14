@@ -140,3 +140,25 @@ describe("colour image", () => {
     expect(Array.from(px.slice(4, 8))).toEqual([0, 0, 0, 255]);
   });
 });
+
+describe("rotor motion overlay", () => {
+  it("places magnet k at angle + k pole pitches with the 3D view's gap polarity", async () => {
+    const { rotorPoles } = await import("./femdata");
+    const inner = rotorPoles({ poles: 14, inner: true, arcRatio: 0.8 }, 10);
+    expect(inner).toHaveLength(14);
+    expect(inner[0].center).toBeCloseTo((10 * Math.PI) / 180, 12);
+    expect(inner[3].center - inner[2].center).toBeCloseTo((2 * Math.PI) / 14, 12);
+    expect(inner[0].half).toBeCloseTo((0.8 * Math.PI) / 14, 12);
+    expect(inner.map((p) => p.north).slice(0, 4)).toEqual([true, false, true, false]);
+    const outer = rotorPoles({ poles: 14, inner: false, arcRatio: 1.2 }, 0);
+    expect(outer.map((p) => p.north).slice(0, 2)).toEqual([false, true]);
+    expect(outer[0].half).toBeCloseTo(Math.PI / 14, 12); // arc ratio is capped at a full pole
+  });
+  it("lap angle keeps turning across electrical periods and wraps at one revolution", async () => {
+    const { lapAngle } = await import("./femdata");
+    expect(lapAngle(7, 0, 12)).toBeCloseTo(12, 12);
+    expect(lapAngle(7, 2, 12)).toBeCloseTo((2 * 360) / 7 + 12, 9);
+    expect(lapAngle(7, 7, 12)).toBeCloseTo(12, 9); // p laps = one mechanical revolution
+    expect(lapAngle(4, 3, 89.9999)).toBeCloseTo(359.9999, 6);
+  });
+});

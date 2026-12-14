@@ -5,9 +5,23 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWidth } from "../charts/common";
 import {
-  colorLut, contourToWorld, isoRings, onGridBorder, paintBmag, REGION, REGION_LABEL, regionOutline, sample,
-  type Decoded,
+  colorLut, contourToWorld, isoRings, onGridBorder, paintBmag, REGION, REGION_LABEL, regionOutline, rotorPoles, sample,
+  type Decoded, type RotorGeom,
 } from "./femdata";
+import { MATERIAL } from "../colors";
+
+/** Rotor-motion overlay: the magnets coloured by the pole they show the air gap, a marker fixed
+ *  to the rotor at magnet 1, and a trail of how far the rotor has turned this revolution. */
+export interface RotorOverlay {
+  geom: RotorGeom; // mm
+  /** Rotor position this revolution [deg mech, 0..360). Frames of later laps reuse the field of the
+   *  first electrical period (it repeats exactly), so this is lap * period + the frame's angle. */
+  angleDeg: number;
+}
+const MARK: Record<Theme, { fill: string; edge: string }> = {
+  dark: { fill: "#f5b93b", edge: "#101114" },
+  light: { fill: "#d98a00", edge: "#ffffff" },
+};
 
 export type Theme = "dark" | "light";
 
@@ -76,9 +90,10 @@ export function FemMap(p: {
   outerRadiusMm: number;
   levels: number[];
   theme: Theme;
-  show: { color: boolean; lines: boolean; outlines: boolean };
+  show: { color: boolean; lines: boolean; outlines: boolean; rotor?: boolean };
   /** Close-up offered by the "Air gap" button. */
   gapView: View;
+  rotor?: RotorOverlay | null;
   dimmed?: boolean;
   testId?: string;
 }) {
@@ -136,7 +151,8 @@ export function FemMap(p: {
       ctx.stroke(art.lines);
       ctx.restore();
     }
-  }, [p.frame, p.theme, p.levels, p.show.color, p.show.lines, p.show.outlines, p.outerRadiusMm, W, H, scale, v.cx, v.cy]);
+    if (p.show.rotor && p.rotor) drawRotor(ctx, p.rotor, p.theme, scale);
+  }, [p.frame, p.theme, p.levels, p.show.color, p.show.lines, p.show.outlines, p.show.rotor, p.rotor, p.outerRadiusMm, W, H, scale, v.cx, v.cy]);
   useLayoutEffect(draw, [draw]);
 
   const toWorld = (px: number, py: number): [number, number] => [v.cx + (px - W / 2) / scale, v.cy - (py - H / 2) / scale];
@@ -228,4 +244,92 @@ export function FemMap(p: {
       </div>
     </div>
   );
+}
+
+/** Annular sector between radii r0, r1 from world angle a0 to a1 (counter-clockwise), in the
+ *  map's drawing frame (y down, so world angle t is canvas angle -t). */
+function sector(r0: number, r1: number, a0: number, a1: number): Path2D {
+  const q = new Path2D();
+  q.arc(0, 0, r1, -a0, -a1, true);
+  q.arc(0, 0, r0, -a1, -a0, false);
+  q.closePath();
+  return q;
+}
+
+function drawRotor(ctx: CanvasRenderingContext2D, o: RotorOverlay, theme: Theme, scale: number) {
+  const g = o.geom;
+  ctx.save();
+  // magnets: outline and a light wash in the 3D view's north / south colours
+  for (const m of rotorPoles(g, o.angleDeg)) {
+    const path = sector(g.rMagGap, g.rMagIron, m.center - m.half, m.center + m.half);
+    const col = m.north ? MATERIAL.magnetN : MATERIAL.magnetS;
+    ctx.globalAlpha = 0.38;
+    ctx.fillStyle = col;
+    ctx.fill(path);
+    ctx.globalAlpha = 1;
+    // a dark halo under the coloured edge keeps the blue south magnets visible on the blue |B| map
+    ctx.strokeStyle = MARK[theme].edge;
+    ctx.lineWidth = 3.6 / scale;
+    ctx.stroke(path);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.8 / scale;
+    ctx.stroke(path);
+    // N / S letter on the magnet, when there is room for it
+    const wPx = Math.min(Math.abs(g.rMagGap - g.rMagIron), 2 * m.half * Math.min(g.rMagGap, g.rMagIron)) * scale;
+    if (wPx >= 13) {
+      const rc = 0.5 * (g.rMagGap + g.rMagIron);
+      const px = Math.min(16, Math.max(10, 0.55 * wPx));
+      ctx.save();
+      ctx.translate(rc * Math.cos(m.center), -rc * Math.sin(m.center));
+      ctx.scale(1 / scale, 1 / scale);
+      ctx.font = `600 ${px}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = theme === "dark" ? "#ffffff" : "#111111";
+      ctx.fillText(m.north ? "N" : "S", 0, 0);
+      ctx.restore();
+    }
+  }
+  // trail along the rotor iron: how far the rotor has turned this revolution
+  const rm = 0.5 * (g.rMagIron + g.rYoke);
+  const band = Math.abs(g.rYoke - g.rMagIron);
+  const k = MARK[theme];
+  const t = (o.angleDeg * Math.PI) / 180;
+  if (t > 1e-3) {
+    ctx.beginPath();
+    ctx.arc(0, 0, rm, 0, -t, true);
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = k.fill;
+    ctx.lineWidth = Math.max(2 / scale, Math.min(0.45 * band, 5 / scale));
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // start tick on the stationary frame (0 degrees) and the marker riding on magnet 1
+  ctx.beginPath();
+  ctx.moveTo(g.rYoke, 0);
+  ctx.lineTo(g.rMagIron, 0);
+  ctx.strokeStyle = k.fill;
+  ctx.globalAlpha = 0.6;
+  ctx.lineWidth = 1.2 / scale;
+  ctx.setLineDash([3 / scale, 2 / scale]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  const a = (o.angleDeg * Math.PI) / 180;
+  ctx.beginPath();
+  ctx.moveTo(g.rYoke * Math.cos(a), -g.rYoke * Math.sin(a));
+  ctx.lineTo(g.rMagGap * Math.cos(a), -g.rMagGap * Math.sin(a));
+  ctx.strokeStyle = k.fill;
+  ctx.lineWidth = 2.2 / scale;
+  ctx.stroke();
+  const rDot = Math.min(Math.max(0.42 * band, 4.5 / scale), 9 / scale);
+  ctx.beginPath();
+  ctx.arc(rm * Math.cos(a), -rm * Math.sin(a), rDot, 0, 2 * Math.PI);
+  ctx.fillStyle = k.fill;
+  ctx.fill();
+  ctx.strokeStyle = k.edge;
+  ctx.lineWidth = 1.5 / scale;
+  ctx.stroke();
+  ctx.restore();
 }

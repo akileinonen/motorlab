@@ -30,6 +30,7 @@ import json
 import shutil
 import tempfile
 import threading
+import uuid
 import time
 import traceback
 import zipfile
@@ -576,6 +577,148 @@ def fem_field(design: dict, rotor_angle_deg: float = 0.0, mode: str = "load",
 
 
 # ---------------------------------------------------------------------------
+# 3-D finite-element field (motorlab.fem3d): a background job with progress
+# ---------------------------------------------------------------------------
+_FEM3D_JOBS: dict = {}
+_FEM3D_CACHE: dict = {}          # one model and one solution; a 3-D model holds a lot of memory
+_FEM3D_STAGES = ["Waiting for the solver", "Building the 3D mesh", "Solving the 3D field",
+                 "Solving the same motor without ends", "Preparing the picture"]
+
+
+def _fem3d_run(job: dict, design: dict, o: dict):
+    from motorlab.fem import MeshParams
+    from motorlab.fem3d import MotorFEM3D
+    from motorlab.fem.mesh import P_TOOTH
+
+    def stage(i):
+        job["step"], job["stage"], job["stage_started"] = i, _FEM3D_STAGES[i], time.time()
+
+    try:
+        with _FEM_LOCK:                           # one FEM solve at a time (2-D or 3-D) in this process
+            machine, drive, _ = build(design)
+            mkey = json.dumps([design, o["overhang_mm"], o["quality"]], sort_keys=True)
+            skey = json.dumps([mkey, o["mode"], o["i_peak"], o["gamma_deg"], o["rotor_angle_deg"], o["compare"]],
+                              sort_keys=True)
+            c = _FEM3D_CACHE
+            if c.get("mkey") != mkey:
+                stage(1)
+                c.clear()
+                c["fem"] = MotorFEM3D(machine, mesh=MeshParams() if o["quality"] == "fine" else MeshParams.fast(),
+                                      magnet_overhang=o["overhang_mm"] * 1e-3)
+                c["mkey"] = mkey
+            fem = c["fem"]
+            if c.get("skey") != skey:
+                stage(2)
+                alpha = math.radians(o["rotor_angle_deg"])
+                delta = machine.wspec.connection == "delta"
+                i_line = drive.i_max if o["i_peak"] is None else float(o["i_peak"])
+                i_ph = i_line / (sqrt(3) if delta else 1.0)
+                if o["mode"] == "open":
+                    cur, i_line, i_ph = np.zeros(3), 0.0, 0.0
+                else:
+                    cur = machine.phase_currents(np.array([alpha]), i_ph, drive.control, o["gamma_deg"])[:, 0]
+                t0 = time.perf_counter()
+                sol = fem.solve(alpha, currents=tuple(float(x) for x in cur))
+                t_solve = time.perf_counter() - t0
+                prof = fem.axial_profile(sol, P_TOOTH)
+                info = {
+                    "mode": o["mode"], "rotor_angle_deg": o["rotor_angle_deg"], "gamma_deg": o["gamma_deg"],
+                    "i_peak_A": i_line, "currents_A": cur, "torque_Nm": sol.torque,
+                    "flux_linkage_Wb": sol.flux_linkage, "converged": bool(sol.converged),
+                    "iterations": int(getattr(sol.info, "iterations", 0) or 0), "solve_time_s": t_solve,
+                    "iron": fem.iron_flux_densities(sol),
+                    "tooth_profile": {"z_mm": prof["z"] * 1e3, "B_T": prof["B_mean"]},
+                    "mesh": fem.summary(), "end_effects": None, "end_effects_note": None,
+                }
+                if o["compare"]:
+                    stage(3)
+                    try:
+                        info["end_effects"] = fem.end_effects(i_q=i_ph)
+                    except Exception as e:  # noqa: BLE001 - the field is still worth showing
+                        info["end_effects_note"] = f"{type(e).__name__}: {e}"
+                c["sol"], c["info"], c["skey"] = sol, info, skey
+            stage(4)
+            cut = None
+            if o["cut_deg"] > 0:
+                a0 = math.radians(o["cut_start_deg"])
+                cut = (a0, a0 + math.radians(min(o["cut_deg"], 359.0)))
+            surf = fem.field_surface(c["sol"], cut)
+            parts = {name: {"n_vertices": int(len(p["pos"])), "n_triangles": int(len(p["tri"])),
+                            "n_triangles_mid": int(len(p["tri_mid"])),
+                            "pos": _b64(p["pos"].astype("<f4")),
+                            "b": _b64(np.clip(p["b"] / B_SCALE_T * 255.0, 0, 255).astype(np.uint8)),
+                            "tri": _b64(p["tri"].astype("<u4")), "tri_mid": _b64(p["tri_mid"].astype("<u4"))}
+                     for name, p in surf["parts"].items()}
+            g = machine.geom
+            job["result"] = jsonable({
+                **c["info"],
+                "model": "3-D nonlinear finite elements (motorlab.fem3d.MotorFEM3D), scalar potential on tetrahedra",
+                "quality": o["quality"], "overhang_mm": o["overhang_mm"],
+                "cut_start_deg": o["cut_start_deg"], "cut_deg": o["cut_deg"],
+                "mirror": surf["mirror"], "b_scale_T": B_SCALE_T, "parts": parts,
+                "stack_length_m": g.stack_length, "outer_radius_m": g.outer_radius,
+            })
+            job["state"] = "done"
+    except DesignError as e:
+        job["state"], job["error"] = "error", str(e)
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        job["state"], job["error"] = "error", f"{type(e).__name__}: {e}"
+    job["finished"] = time.time()
+
+
+def fem3d_start(design: dict, mode: str = "load", i_peak: float | None = None, gamma_deg: float = 0.0,
+                rotor_angle_deg: float = 0.0, overhang_mm: float = 0.0, quality: str = "fast",
+                compare: bool = True, cut_start_deg: float = 0.0, cut_deg: float = 90.0) -> dict:
+    """Start a 3-D field solution in the background; poll ``fem3d_status`` with the returned job.
+
+    mode: "open" (magnets only) or "load" (magnets + phase currents for this rotor
+    angle).  overhang_mm: magnets longer than the stack by this much per end.
+    quality: "fast" (preview cross-section mesh, about 100k unknowns) or "fine"
+    (the validated 2-D default mesh extruded, about 2.5x more unknowns and 4 GB).
+    compare: also solve the same model without ends, for the end-effect numbers.
+    cut_start_deg, cut_deg: angular wedge removed from the picture.
+
+    The model and the last solution are cached, so changing only the cut returns
+    within a second.
+    """
+    if mode not in ("open", "load"):
+        raise DesignError("mode must be 'open' or 'load'")
+    if quality not in ("fast", "fine"):
+        raise DesignError("quality must be 'fast' or 'fine'")
+    if not (-20.0 <= overhang_mm <= 20.0):
+        raise DesignError("overhang_mm must be between -20 and 20")
+    build(design)                                  # validation errors surface here, not in the job
+    now = time.time()
+    for k in [k for k, j in _FEM3D_JOBS.items() if j.get("finished") and now - j["finished"] > 600]:
+        _FEM3D_JOBS.pop(k, None)
+    job = {"state": "running", "step": 0, "stage": _FEM3D_STAGES[0], "started": now, "stage_started": now,
+           "steps": 4 if compare else 3}
+    jid = uuid.uuid4().hex[:12]
+    _FEM3D_JOBS[jid] = job
+    o = dict(mode=mode, i_peak=i_peak, gamma_deg=float(gamma_deg), rotor_angle_deg=float(rotor_angle_deg),
+             overhang_mm=float(overhang_mm), quality=quality, compare=bool(compare),
+             cut_start_deg=float(cut_start_deg), cut_deg=float(cut_deg))
+    threading.Thread(target=_fem3d_run, args=(job, design, o), daemon=True).start()
+    return {"job": jid}
+
+
+def fem3d_status(job: str) -> dict:
+    """State of a 3-D job: running (with the current stage), done (with ``result``) or error."""
+    j = _FEM3D_JOBS.get(job)
+    if j is None:
+        raise DesignError("unknown 3-D job (the server was restarted?)")
+    now = j.get("finished") or time.time()
+    out = {"state": j["state"], "step": j["step"], "steps": j["steps"], "stage": j["stage"],
+           "elapsed_s": now - j["started"], "stage_elapsed_s": now - j["stage_started"]}
+    if j["state"] == "done":
+        out["result"] = j["result"]
+    elif j["state"] == "error":
+        out["error"] = j["error"]
+    return out
+
+
+# ---------------------------------------------------------------------------
 # build kit: winding plan, diagrams and downloadable files (motorlab.buildkit)
 # ---------------------------------------------------------------------------
 BUILD_ROOT = Path(tempfile.gettempdir()) / "motorlab-ui-build"
@@ -752,6 +895,8 @@ ROUTES = {
     "efficiency_map": efficiency_map,
     "combos": combos,
     "fem_field": fem_field,
+    "fem3d_start": fem3d_start,
+    "fem3d_status": fem3d_status,
     "build_plan": build_plan,
     "build_files": build_files,
     "opt_schema": opt_schema,

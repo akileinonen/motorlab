@@ -625,6 +625,85 @@ class MotorFEM3D:
         return {"z": (0.5 * (M.z[:-1] + M.z[1:]))[ok], "B_mean": num[ok] / den[ok],
                 "B_axial_rms": np.sqrt(np.bincount(lay, weights=sol.Bv[s, 2] ** 2 * V, minlength=M.nlay)[ok] / den[ok])}
 
+    def field_surface(self, sol: Solution3D, cut: tuple[float, float] | None = None) -> dict:
+        """Surface mesh of the solid parts with |B| per vertex, for 3-D display.
+
+        The periodic sector is repeated around the whole machine and, if ``cut`` =
+        (a0, a1) [rad, stator frame] is given, the mesh columns whose air-gap angle
+        lies in that wedge are removed, so the field on the cut faces is visible.
+        Half models (``mirror`` true) cover z >= 0 only; the faces in the mirror
+        plane z = 0 are returned separately (``tri_mid``) so a viewer can either
+        mirror the part or show the mid-stack cross-section.
+
+        Returns {"mirror": bool, "parts": {name: {"pos" (n,3) float32 [m], "b" (n,)
+        float32 [T], "tri" (m,3) uint32, "tri_mid" (k,3) uint32}}} (triangles wound
+        counter-clockwise seen from outside) for the parts
+        "stator", "rotor" (yoke) and "magnet".  ``b`` is the volume-weighted mean
+        of |B| over the elements of the same part that share the vertex.
+        """
+        M, m2 = self.mesh, self.mesh2
+        n2, nlev, nsec = m2.n_nodes, M.nlev, self.n_sec
+        nloc = n2 * nlev
+        n_rot = int(m2.node_rotor.sum())
+        ids = np.arange(n2)
+        far_node = np.where(m2.node_rotor, ids, ids - n_rot) % (m2.N + 1) == m2.N
+        master = np.where(far_node, ids - m2.N, ids)
+        sa = 2 * pi / nsec
+        B, V = sol.B, self.static.vol
+        rot_angle = self._alpha_eff(sol.alpha)
+        mirror = self.mult_z == 2.0
+        parts = {}
+        for name, code, rotor in (("stator", STATOR_IRON, False), ("rotor", ROTOR_IRON, True),
+                                  ("magnet", MAGNET, True)):
+            sel = np.flatnonzero(self.region == code)
+            if not len(sel):
+                continue
+            node, lev = M.t_node[sel], M.t_lev[sel]
+            loc = master[node] * nlev + lev                                 # (m, 4)
+            far = far_node[node]
+            num = np.bincount(loc.ravel(), weights=np.repeat(B[sel] * V[sel], 4), minlength=nloc)
+            den = np.bincount(loc.ravel(), weights=np.repeat(V[sel], 4), minlength=nloc)
+            turn = rot_angle if rotor else 0.0
+            # angle of the element's grid column at the air-gap ring: cutting along grid
+            # columns gives smooth cut faces (they follow the tooth flanks)
+            col = (np.where(m2.node_rotor, ids, ids - n_rot) % (m2.N + 1))[m2.tri].min(axis=1)
+            th_c = (m2.th_r0 if rotor else m2.th_s0) + (col[M.t_tri[sel]] + 0.5) * m2.ring_pitch + turn
+            tets = []
+            for k in range(nsec):
+                g = loc + ((k + far) % nsec) * nloc
+                if cut is not None:
+                    width = (cut[1] - cut[0]) % (2 * pi)
+                    g = g[(th_c + k * sa - cut[0]) % (2 * pi) >= width]
+                tets.append(g)
+            T = np.concatenate(tets)
+            if not len(T):
+                continue
+            F = T[:, [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]].reshape(-1, 3)
+            opp = T.reshape(-1)                                              # vertex opposite each face
+            _, first, count = np.unique(np.sort(F, axis=1), axis=0, return_index=True, return_counts=True)
+            keep = first[count == 1]                                         # faces of one element only
+            F, opp = F[keep], opp[keep]
+            mid = (((F % nloc) % nlev) == 0).all(axis=1) if mirror else np.zeros(len(F), bool)
+
+            def coords(gid):
+                ksec, l = np.divmod(gid, nloc)
+                X = M.X[l // nlev, l % nlev]
+                ang = ksec * sa + turn
+                c, s_ = np.cos(ang), np.sin(ang)
+                return np.stack([X[:, 0] * c - X[:, 1] * s_, X[:, 0] * s_ + X[:, 1] * c, X[:, 2]], axis=1), l
+
+            # outward orientation: the normal points away from the element's fourth vertex
+            P0, P1, P2, P3 = (coords(F[:, 0])[0], coords(F[:, 1])[0], coords(F[:, 2])[0], coords(opp)[0])
+            inward = np.einsum("ij,ij->i", np.cross(P1 - P0, P2 - P0), P3 - P0) > 0
+            F[inward] = F[inward][:, [0, 2, 1]]
+            used, inv = np.unique(F, return_inverse=True)
+            inv = inv.reshape(F.shape)
+            pos, l = coords(used)
+            parts[name] = {"pos": pos.astype(np.float32),
+                           "b": (num[l] / np.maximum(den[l], 1e-300)).astype(np.float32),
+                           "tri": inv[~mid].astype(np.uint32), "tri_mid": inv[mid].astype(np.uint32)}
+        return {"mirror": bool(mirror), "parts": parts}
+
     def end_effects(self, i_q: float = 0.0) -> dict:
         """What the third dimension changes, against the same solver without end regions.
 

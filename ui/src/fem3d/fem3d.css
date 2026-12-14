@@ -1,0 +1,12 @@
+.f3-row { display: flex; gap: 10px; align-items: stretch; }
+.f3-canvas { position: relative; flex: 1 1 auto; min-width: 0; height: min(62vh, 620px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; cursor: grab; touch-action: none; transition: opacity 0.15s; }
+.f3-canvas:active { cursor: grabbing; }
+.f3-canvas.dimmed { opacity: 0.55; }
+.f3-canvas canvas { display: block; }
+.f3-tip { position: absolute; pointer-events: none; z-index: 2; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); font-variant-numeric: tabular-nums; }
+.f3-progress { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.f3-steps { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
+.f3-steps .on { color: var(--text-primary); font-weight: 600; }
+.f3-steps .done::before { content: "✓ "; }
+.f3-profile { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; max-width: 460px; }
+.f3-profile .bar { height: 8px; border-radius: 2px; background: var(--accent); }

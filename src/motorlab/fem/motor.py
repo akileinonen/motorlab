@@ -59,9 +59,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from math import pi, gcd
 
-import numpy as np
+import os
 
-from .core import MU0, NU0, BHCurve, LinearMaterial, Elements, solve_magnetostatic, SolveInfo
+import numpy as np
+import scipy.sparse as sp
+
+from .core import (MU0, NU0, BHCurve, LinearMaterial, Elements, Assembler, solve_magnetostatic,
+                   SolveInfo)
 from .mesh import (MeshParams, MotorMesh, build_spm_mesh, coil_side_weights, tri_geometry,
                    AIR, STATOR_IRON, ROTOR_IRON, MAGNET, COIL,
                    P_TOOTH, P_TIP, P_SYOKE, P_RYOKE, REGION_NAMES)
@@ -105,7 +109,14 @@ class MotorFEM:
 
     def __init__(self, machine, mesh: MeshParams | None = None, symmetry: str = "auto",
                  T_magnet: float = 20.0, stacking: bool = True, mu_r_iron: float | None = None,
-                 slotless_ideal: bool = False, tol: float = 1e-8):
+                 slotless_ideal: bool = False, tol: float = 1e-8, warm_start: bool = True,
+                 workers=None):
+        self._ctor_args = dict(machine=machine, mesh=mesh, symmetry=symmetry, T_magnet=T_magnet,
+                               stacking=stacking, mu_r_iron=mu_r_iron, slotless_ideal=slotless_ideal,
+                               tol=tol, warm_start=warm_start)
+        self.workers = os.environ.get("MOTORLAB_FEM_WORKERS") if workers is None else workers
+        if isinstance(self.workers, str) and self.workers.isdigit():
+            self.workers = int(self.workers)
         self.machine = machine
         self.geom = g = machine.geom
         self.T_magnet = T_magnet
@@ -117,6 +128,9 @@ class MotorFEM:
         m = self.mesh
         self.n_sec = m.n_sectors
         self.static = Elements.from_coords(m.x[m.tri], m.y[m.tri], m.dof[m.tri], m.sign[m.tri])
+        self._static_asm = Assembler(self.static, m.n_dof)
+        self.warm_start = warm_start
+        self._u_warm, self._alpha_warm = None, 0.0
         self.xc = m.x[m.tri].mean(1)
         self.yc = m.y[m.tri].mean(1)
         # ---- materials
@@ -231,7 +245,7 @@ class MotorFEM:
         band, bout = self._elements(alpha, derivative=True)
         el = Elements.concat([self.static, band])
         nb = len(band)
-        f = cur @ self.G
+        f = np.add.reduce(cur[:, None] * self.G, axis=0)
         if magnets:
             f = f + self.Br * self.f_mag_unit
         if extra_load is not None:
@@ -247,14 +261,37 @@ class MotorFEM:
             mats, mat_index = (), None
         else:
             mats = self.materials
-        u, nu, info = solve_magnetostatic(el, m.n_dof, nu_lin, f, mats, mat_index, u0=u0,
-                                          tol=self.tol, max_iter=max_iter)
         ns = len(self.static)
+        # fixed sparsity pattern for this rotor angle: static part (cached) + band
+        sa = self._static_asm
+        ba = Assembler(band, m.n_dof)
+        union = sa.pattern + ba.pattern
+        union.sort_indices()
+        ukeys = np.repeat(np.arange(m.n_dof, dtype=np.int64), np.diff(union.indptr)) * m.n_dof + union.indices
+        pos_s = np.searchsorted(ukeys, sa.keys)
+        pos_b = np.searchsorted(ukeys, ba.keys)
+        S6 = np.concatenate([sa.S6, ba.S6])
+
+        def assemble(v6):
+            data = np.zeros(union.nnz)
+            data[pos_s] = sa.data(v6[:ns])
+            data[pos_b] += ba.data(v6[ns:])
+            return sp.csr_matrix((data, union.indices, union.indptr), shape=union.shape)
+        warm = u0 is None and magnets and nonlinear and frozen_nu is None and extra_load is None
+        if warm and self.warm_start and self._u_warm is not None and \
+                abs(alpha - self._alpha_warm) <= 4.5 * self.ring_pitch:
+            # previous solution as the starting point when the rotor has moved little
+            # (further away the old field does not fit across the band and zero is better)
+            u0 = self._u_warm
+        u, nu, info = solve_magnetostatic(el, m.n_dof, nu_lin, f, mats, mat_index, u0=u0,
+                                          tol=self.tol, max_iter=max_iter, assemble=assemble, S6=S6)
+        if magnets and nonlinear and frozen_nu is None and extra_load is None and info.converged:
+            self._u_warm, self._alpha_warm = u, float(alpha)
         Bx, By = self.static.flux_density(u)
         # ---- torque
         T_ark = self._arkkio(u, band, bout, Bx, By)
         T_vw = self._virtual_work(u, band, bout)
-        psi = self.n_sec * self.L * (self.G @ u)
+        psi = self.n_sec * self.L * np.add.reduce(self.G * u, axis=1)
         sol = Solution(alpha=float(alpha), currents=cur, u=u, torque=T_ark, torque_vw=T_vw,
                        flux_linkage=psi, Bx=Bx, By=By, nu=nu[:ns], info=info, magnets_on=magnets)
         if frozen_nu is None and nonlinear:
@@ -313,17 +350,32 @@ class MotorFEM:
     # ------------------------------------------------------------------
     # sweeps
     # ------------------------------------------------------------------
-    def sweep(self, alphas, current_fn=None, **kw) -> list[Solution]:
+    def sweep(self, alphas, current_fn=None, workers=None, **kw) -> list[Solution]:
         """Solve a sequence of rotor angles; ``current_fn(alpha) -> (ia, ib, ic)``.
 
-        Each solve starts Newton from the previous solution.
+        Each solve starts Newton from the previous solution (linearly extrapolated
+        once two are available).  With ``workers`` > 1 (default: the model's
+        ``workers`` setting) the positions are split into contiguous chunks that
+        are solved in parallel processes; see :mod:`motorlab.fem.parallel`.
         """
-        out, u0 = [], None
-        for a in np.atleast_1d(alphas):
-            cur = current_fn(a) if current_fn is not None else (0.0, 0.0, 0.0)
-            s = self.solve(float(a), cur, u0=u0, **kw)
-            u0 = s.u
-            out.append(s)
+        alphas = [float(a) for a in np.atleast_1d(alphas)]
+        currents = [np.asarray(current_fn(a), float) if current_fn is not None else np.zeros(3)
+                    for a in alphas]
+        from .parallel import resolve_workers, sweep as psweep
+        n = resolve_workers(self.workers if workers is None else workers)
+        if n > 1 and len(alphas) >= 2 * n:
+            return psweep(self, alphas, currents, n, kw)
+        return self._sweep_serial(alphas, currents, **kw)
+
+    def _sweep_serial(self, alphas, currents, **kw) -> list[Solution]:
+        out = []
+        for a, cur in zip(alphas, currents):
+            u0 = None
+            if len(out) >= 2 and abs((a - out[-1].alpha) - (out[-1].alpha - out[-2].alpha)) < 1e-12:
+                u0 = 2.0 * out[-1].u - out[-2].u            # linear predictor
+            elif out:
+                u0 = out[-1].u
+            out.append(self.solve(a, cur, u0=u0, **kw))
         return out
 
     def _stride(self, n_available: int, n_wanted: int | None, multiple: int = 1) -> int:
@@ -603,6 +655,113 @@ class MotorFEM:
             Bt = np.concatenate([Bt * m.sector_sign ** k for k in range(m.n_sectors)])
             theta = th0 + (np.arange(m.N * m.n_sectors) + 0.5) * m.ring_pitch
         return theta, Br, Bt, rm
+
+    def _locator(self, rotor: bool):
+        """Search structure for point location in one body.
+
+        Centroids are indexed in mapped coordinates (row index of the polar grid,
+        angle), in which every element is roughly a unit cell however stretched
+        it is in space, so the element containing a point is among the few
+        nearest centroids.
+        """
+        from scipy.spatial import cKDTree
+        m = self.mesh
+        idx = np.flatnonzero(m.elem_rotor == rotor)
+        rows = np.unique(np.round(np.hypot(m.x[m.node_rotor == rotor], m.y[m.node_rotor == rotor]), 10))
+        th0 = m.th_r0 if rotor else m.th_s0
+        scale = 1.0 / m.ring_pitch
+
+        def mapped(x, y):
+            r = np.hypot(x, y)
+            th = np.mod(np.arctan2(y, x) - th0, 2 * pi)
+            return np.column_stack([np.interp(r, rows, np.arange(len(rows))), th * scale])
+        return cKDTree(mapped(self.xc[idx], self.yc[idx])), idx, mapped
+
+    def _locate(self, loc, x, y, k: int = 10) -> np.ndarray:
+        """Static element containing each point (x, y) of one body (nearest if none does)."""
+        if not len(x):
+            return np.zeros(0, int)
+        tree, idx, mapped = loc
+        el = self.static
+        q = mapped(x, y)
+
+        def inside(t, xx, yy):
+            dx, dy = xx - self.xc[t], yy - self.yc[t]
+            lam = 1.0 / 3.0 + (el.b[t] * dx[:, None] + el.c[t] * dy[:, None]) / (2.0 * el.area[t, None])
+            return lam.min(axis=1) >= -1e-9
+        best = idx[tree.query(q)[1]]
+        miss = np.flatnonzero(~inside(best, x, y))
+        if len(miss):
+            xm, ym = x[miss], y[miss]
+            cand = idx[tree.query(q[miss], k=k)[1]]
+            todo = np.ones(len(miss), bool)
+            for jj in range(1, k):
+                hit = todo & inside(cand[:, jj], xm, ym)
+                best[miss[hit]] = cand[hit, jj]
+                todo &= ~hit
+                if not todo.any():
+                    break
+            self._locate_misses = int(todo.sum())
+        return best
+
+    def field_image(self, sol: Solution, n: int = 320, extent: float | None = None) -> dict:
+        """The field resampled on an n x n pixel grid for display (stator frame).
+
+        The grid covers [-extent, +extent] in x and y; row 0 is the top (y = +extent).
+        Returns float32 ``bmag`` [T] and ``a`` [Wb/m] and uint8 ``region`` (255 outside
+        the mesh).  Every pixel is located in its element (exact point location
+        among the elements with the nearest centroids) and takes that element's
+        |B| and region and its linear interpolation of A.  The stator pixel map is
+        cached per grid; the rotor map is recomputed for each rotor angle.
+        """
+        m = self.mesh
+        cache = self.__dict__.setdefault("_img_cache", {})
+        r_out = float(np.hypot(m.x, m.y).max())
+        extent = 1.03 * r_out if extent is None else float(extent)
+        r_split = 0.5 * (m.r_ring_s + m.r_ring_r)
+        if "loc" not in cache:
+            cache["loc"] = (self._locator(False), self._locator(True))
+        loc_s, loc_r = cache["loc"]
+        key = (int(n), round(extent, 12))
+        if key not in cache:
+            xs = np.linspace(-extent, extent, n)
+            X, Y = np.meshgrid(xs, xs[::-1])
+            r, th = np.hypot(X, Y).ravel(), np.arctan2(Y, X).ravel()
+            inside = r <= r_out
+            stator_px = inside & ((r > r_split) == (self.geom.sgn > 0))
+            rotor_px = inside & ~stator_px
+            sec = m.sector_angle
+
+            def reduce(theta, th0):
+                k = np.floor((theta - th0) / sec)
+                return theta - k * sec, k
+            ths, ks = reduce(th[stator_px], m.th_s0)
+            xs_, ys_ = r[stator_px] * np.cos(ths), r[stator_px] * np.sin(ths)
+            tri_s = self._locate(loc_s, xs_, ys_)
+            cache[key] = dict(stator_px=np.flatnonzero(stator_px), rotor_px=np.flatnonzero(rotor_px),
+                              tri_s=tri_s, xs=xs_, ys=ys_, sg_s=float(m.sector_sign) ** (ks % 2),
+                              r_rot=r[rotor_px], th_rot=th[rotor_px], reduce=reduce)
+        c = cache[key]
+        thr, kr = c["reduce"](c["th_rot"] - sol.alpha, m.th_r0)
+        xr, yr = c["r_rot"] * np.cos(thr), c["r_rot"] * np.sin(thr)
+        tri_r = self._locate(loc_r, xr, yr)
+        sg_r = float(m.sector_sign) ** (kr % 2)
+        # element-wise linear potential: A(x, y) = A_c - By (x - xc) + Bx (y - yc)
+        A_c = self.nodal_A(sol)[m.tri].mean(axis=1)
+        Bm = sol.B
+        bmag = np.zeros(n * n, np.float32)
+        a = np.zeros(n * n, np.float32)
+        reg = np.full(n * n, 255, np.uint8)
+        for px, t, x, y, sg in ((c["stator_px"], c["tri_s"], c["xs"], c["ys"], c["sg_s"]),
+                                (c["rotor_px"], tri_r, xr, yr, sg_r)):
+            bmag[px] = Bm[t]
+            reg[px] = m.region[t]
+            a[px] = sg * (A_c[t] - sol.By[t] * (x - self.xc[t]) + sol.Bx[t] * (y - self.yc[t]))
+        return {"n": int(n), "extent": extent, "outer_radius": r_out,
+                "bmag": bmag.reshape(n, n), "a": a.reshape(n, n), "region": reg.reshape(n, n),
+                "region_names": {str(k): v for k, v in REGION_NAMES.items()},
+                "b_max": float(Bm.max()), "a_min": float(a.min()), "a_max": float(a.max()),
+                "n_sectors": int(m.n_sectors)}
 
     def field_map(self, sol: Solution, full_circle: bool = False, decimals: int = 6) -> dict:
         """JSON-serialisable field map for plotting (stator frame, SI units).

@@ -82,6 +82,37 @@ def test_flux_lines_follow_the_field_and_close(solved):
     assert max(ln["b"].max() for ln in mid) > 1.0
 
 
+def test_flux_lines_end_where_the_field_is_too_weak_to_follow(solved):
+    """No line is followed below the cutoff, so none wanders through the far air region;
+    the leakage lines above the stack end are still drawn, and cutoff=0 traces on."""
+    f, sol, fr = solved
+    S = post.FieldSampler(f, fr)
+    seeds = post.seed_points(f, sol.alpha)
+    Bs, ok = S.B(seeds)
+    b_ref = np.linalg.norm(Bs[ok], axis=1).max()
+    lines = post.trace_lines(S, seeds)
+    full = post.trace_lines(S, seeds, cutoff=0.0)
+    zs = 0.5 * f.geom.stack_length
+    R = f.geom.outer_radius
+    assert len(lines) == len(full) == len(seeds)     # no line is lost
+    assert sum(ln["closed"] for ln in lines) == sum(ln["closed"] for ln in full)
+    live = lines
+    assert min(ln["b"].min() for ln in live) >= post.LINE_CUTOFF * b_ref
+    zmax = max(np.abs(ln["points"][:, 2]).max() for ln in live)
+    zmax_full = max(np.abs(ln["points"][:, 2]).max() for ln in full)
+    assert zmax < zs + 0.5 * R                      # stays near the motor
+    assert zmax <= zmax_full + 1e-12
+    assert min(ln["b"].min() for ln in full) < post.LINE_CUTOFF * b_ref    # the cutoff does act
+    # real end leakage is kept: lines seeded beyond the stack end are still drawn there
+    above = [ln for ln, s in zip(lines, seeds) if abs(s[2]) > zs]
+    assert above and np.mean([len(ln["points"]) > 5 for ln in above]) > 0.8
+    # a cut line is the start of the full line: nothing else about the trace changed
+    for a, b in zip(lines[::7], full[::7]):
+        if not a["closed"] and not b["closed"] and len(a["points"]) > 2:
+            d = np.linalg.norm(b["points"][:, None, :] - a["points"][None, :, :], axis=2).min(axis=0)
+            assert d.max() < 1.01 * R / 90       # one step: the two keep alternate points
+
+
 def test_region_statistics_and_slices_are_the_element_values(solved):
     f, sol, fr = solved
     rows = {r["region"]: r for r in post.region_stats(f, fr)}

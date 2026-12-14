@@ -369,7 +369,7 @@ function Inner({ ev }: { ev: Evaluation }) {
             </div>
             <div className="hint" style={{ marginTop: 6 }}>
               Drag to turn, scroll to zoom, right-drag to move; point at a surface for its value.
-              {meta.lines && <> Flux lines start in the air gap under every pole at mid-stack, further up and just beyond the stack end{meta.mode !== "open" ? " and inside the end-turn loops above the teeth" : ""}, and follow the solved field in both directions; their colour is the local flux density. Unlike the 2D tab, their spacing does not measure the flux.</>}
+              {meta.lines && <> Flux lines start in the air gap under every pole at mid-stack, further up and just beyond the stack end{meta.mode !== "open" ? " and inside the end-turn loops above the teeth" : ""}, and follow the solved field in both directions; their colour is the local flux density. A line ends where the field falls below {((meta.line_cutoff ?? 0.002) * 100).toFixed(1)} % of the strongest field at the starting points: beyond that the field is too weak for its direction to be trusted. Unlike the 2D tab, their spacing does not measure the flux.</>}
               {" "}Windings and air are not drawn as parts; the slice shows the field in them. The cut follows mesh lines. Model: {meta.model}.
             </div>
           </div>

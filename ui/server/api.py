@@ -673,6 +673,86 @@ def build_zip(token: str) -> bytes | None:
 
 PRESETS = _presets()
 
+# ---------------------------------------------------------------------------
+# "Design for me": thin wrappers over motorlab.opt.tools (the same calls the
+# MCP server offers to an LLM, so studies started by either side show up here)
+# ---------------------------------------------------------------------------
+OPT_MAX_BUDGET = 20000
+
+
+def _opt_call(name: str, args: dict | None = None) -> dict:
+    try:
+        from motorlab.opt import tools
+    except Exception as e:  # noqa: BLE001 - optional part of the core
+        raise DesignError(f"The optimizer is not available in this installation ({type(e).__name__}: {e}).") from e
+    try:
+        return jsonable(tools.call(name, args or {}))
+    except tools.ToolError as e:
+        msg = str(e).split(": ", 1)[-1] if str(e).startswith(("SpecError", "ToolError")) else str(e)
+        raise DesignError(msg[:1].upper() + msg[1:]) from e
+
+
+def _opt_args(study: str, run: str | None = None) -> dict:
+    if not isinstance(study, str) or not study:
+        raise DesignError("No study given.")
+    args: dict = {"study": study}
+    if run:
+        args["run"] = str(run)
+    return args
+
+
+def opt_schema() -> dict:
+    """Requirement fields (JSON schema with units and defaults), objective names, an example."""
+    out = _opt_call("requirements_schema")
+    out["algorithms"] = _opt_call("algorithms")
+    out["mcp_command"] = "claude mcp add motorlab -- python -m motorlab.opt.mcp_server"
+    return out
+
+
+def opt_spec(requirements: dict) -> dict:
+    """Requirements -> study description, assumptions and notes (no run)."""
+    r = _opt_call("spec_from_requirements", {"requirements": requirements})
+    return {"description": r["spec"].get("description", ""), "assumptions": r["assumptions"], "notes": r["notes"]}
+
+
+def opt_start(requirements: dict, budget: int = 600, algorithm: str | None = None, seed: int = 0) -> dict:
+    """Create a study from requirements and start a background run."""
+    if not isinstance(budget, int) or isinstance(budget, bool) or not 20 <= budget <= OPT_MAX_BUDGET:
+        raise DesignError(f"The number of designs to try must be between 20 and {OPT_MAX_BUDGET}.")
+    r = _opt_call("spec_from_requirements", {"requirements": requirements})
+    study = _opt_call("create_study", {"spec": r["spec"]})
+    args = {"study": study["study"], "budget": budget, "seed": int(seed), "background": True}
+    if algorithm:
+        args["algorithm"] = algorithm
+    run = _opt_call("run", args)
+    return {"study": study["study"], "run": run["run"], "state": run["state"], "budget": budget,
+            "algorithm": run.get("algorithm"), "description": r["spec"].get("description", ""),
+            "assumptions": r["assumptions"], "notes": r["notes"]}
+
+
+def opt_continue(study: str, budget: int = 600, algorithm: str | None = None) -> dict:
+    """Another background run on an existing study, starting from its best designs."""
+    if not isinstance(budget, int) or isinstance(budget, bool) or not 20 <= budget <= OPT_MAX_BUDGET:
+        raise DesignError(f"The number of designs to try must be between 20 and {OPT_MAX_BUDGET}.")
+    args = {**_opt_args(study), "budget": budget, "background": True, "warm_start": True}
+    if algorithm:
+        args["algorithm"] = algorithm
+    return _opt_call("run", args)
+
+
+def opt_status(study: str, run: str | None = None) -> dict:
+    return _opt_call("status", _opt_args(study, run))
+
+
+def opt_results(study: str, run: str | None = None, top: int = 12) -> dict:
+    """Candidates (Pareto spread or ranking); each carries a design the viewer can open."""
+    return _opt_call("results", {**_opt_args(study, run), "top": max(1, min(int(top), 40))})
+
+
+def opt_studies() -> dict:
+    return _opt_call("list_studies")
+
+
 ROUTES = {
     "evaluate": evaluate,
     "waveforms": waveforms,
@@ -683,6 +763,13 @@ ROUTES = {
     "fem_field": fem_field,
     "build_plan": build_plan,
     "build_files": build_files,
+    "opt_schema": opt_schema,
+    "opt_spec": opt_spec,
+    "opt_start": opt_start,
+    "opt_continue": opt_continue,
+    "opt_status": opt_status,
+    "opt_results": opt_results,
+    "opt_studies": opt_studies,
 }
 
 

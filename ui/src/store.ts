@@ -33,7 +33,7 @@ export interface ViewOptions {
   cameraNonce: number; // bump to re-apply the preset
 }
 
-export type ResultsTab = "summary" | "winding" | "emf" | "torque" | "field" | "fem" | "efficiency" | "operating" | "build";
+export type ResultsTab = "summary" | "winding" | "emf" | "torque" | "field" | "fem" | "efficiency" | "operating" | "build" | "designer";
 export type EvalStatus = "idle" | "loading" | "ok" | "error";
 
 interface State {

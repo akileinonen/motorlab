@@ -12,6 +12,7 @@ dependencies = ["numpy>=1.24", "scipy>=1.10"]
 
 [project.optional-dependencies]
 plot = ["matplotlib>=3.7"]
+fast = ["pypardiso>=0.4"]    # MKL Pardiso for motorlab.fem (x86-64 only; optional)
 dev = ["pytest>=7", "matplotlib>=3.7"]
 
 [project.scripts]

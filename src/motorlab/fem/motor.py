@@ -105,6 +105,18 @@ class MotorFEM:
     stacking    apply the lamination stacking factor to the stator B-H curve
     mu_r_iron   if given, all iron is linear with this relative permeability
     slotless_ideal  validation mode: magnet ring + gap only, ideal iron boundaries
+    tol         Newton tolerance on the relative residual
+    warm_start  start each solve from the previous solution when the rotor moved
+                by at most a few ring pitches (same converged result, fewer
+                Newton iterations)
+    workers     processes for rotor-position sweeps: None/1 serial, an integer,
+                or "auto" (default from the MOTORLAB_FEM_WORKERS environment
+                variable).  Scripts using workers need an
+                ``if __name__ == "__main__":`` guard.
+
+    The linear solver is MKL Pardiso when the optional ``pypardiso`` package is
+    installed, otherwise SciPy SuperLU (set MOTORLAB_FEM_SOLVER=superlu to force
+    it); both are direct solvers and give the same solution to round-off.
     """
 
     def __init__(self, machine, mesh: MeshParams | None = None, symmetry: str = "auto",

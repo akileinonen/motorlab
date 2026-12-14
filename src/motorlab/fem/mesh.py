@@ -74,6 +74,18 @@ class MeshParams:
     pad_inner: float = 0.5
     min_ring_per_cogging_period: int = 12
 
+    @classmethod
+    def fast(cls, **kw) -> "MeshParams":
+        """Coarser mesh for interactive previews (about 2.4x fewer unknowns).
+
+        Still the full nonlinear solution, on a coarser grid: flux linkage and
+        mean torque stay within about 0.5 % of the default mesh, but cogging and
+        ripple move by 4 to 16 % (docs/FEM.md, "Speed").  Use the default mesh
+        for numbers you intend to rely on.
+        """
+        return cls(**{"ring_aspect": 3.0, "bulk_ratio": 4.0,
+                      "min_ring_per_cogging_period": 6, **kw})
+
 
 # ---------------------------------------------------------------------------
 # building blocks

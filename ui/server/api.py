@@ -490,15 +490,21 @@ _FEM_LOCK = threading.Lock()
 B_SCALE_T = 2.4          # colour-scale ceiling for |B|, fixed so animation frames compare
 
 
-def _fem_for(design: dict):
-    """(machine, drive, MotorFEM) for a design, cached (meshing is done once)."""
-    from motorlab.fem import MotorFEM
-    key = json.dumps(design, sort_keys=True)
+def _fem_for(design: dict, mesh: str = "full"):
+    """(machine, drive, MotorFEM) for a design, cached (meshing is done once).
+
+    mesh: "full" (the validated default mesh) or "fast" (MeshParams.fast(), a
+    coarser preview mesh: same solver, about 2.4x fewer unknowns).
+    """
+    from motorlab.fem import MeshParams, MotorFEM
+    if mesh not in ("full", "fast"):
+        raise DesignError("mesh must be 'full' or 'fast'")
+    key = mesh + json.dumps(design, sort_keys=True)
     hit = _FEM_CACHE.get(key)
     if hit is None:
         machine, drive, _ = build(design)
-        hit = (machine, drive, MotorFEM(machine))
-        if len(_FEM_CACHE) >= 3:
+        hit = (machine, drive, MotorFEM(machine, mesh=MeshParams.fast() if mesh == "fast" else None))
+        if len(_FEM_CACHE) >= 4:
             _FEM_CACHE.pop(next(iter(_FEM_CACHE)))
         _FEM_CACHE[key] = hit
     return hit
@@ -509,8 +515,11 @@ def _b64(a: np.ndarray) -> str:
 
 
 def fem_field(design: dict, rotor_angle_deg: float = 0.0, mode: str = "load",
-              i_peak: float | None = None, gamma_deg: float = 0.0, n: int = 320) -> dict:
+              i_peak: float | None = None, gamma_deg: float = 0.0, n: int = 320, mesh: str = "full") -> dict:
     """One nonlinear FEM solution, resampled to an n x n image of the cross-section.
+
+    mesh: "full" (default, the validated mesh) or "fast" (coarser preview mesh,
+    roughly 3x quicker; flux and torque within about 0.5 %, see docs/FEM.md).
 
     mode: "open" (magnets only), "load" (magnets + phase currents for this rotor
     angle, as the drive would apply them) or "armature" (currents only, magnets
@@ -523,13 +532,11 @@ def fem_field(design: dict, rotor_angle_deg: float = 0.0, mode: str = "load",
     and ``region`` the material per pixel as uint8 (see region_names; 255 =
     outside the machine).  All three are base64 of row-major arrays.
     """
-    from scipy.interpolate import LinearNDInterpolator
-    from scipy.spatial import cKDTree
     if mode not in ("open", "load", "armature"):
         raise DesignError("mode must be 'open', 'load' or 'armature'")
     n = int(min(max(n, 96), 640))
     with _FEM_LOCK:
-        machine, drive, fem = _fem_for(design)
+        machine, drive, fem = _fem_for(design, mesh)
         alpha = math.radians(rotor_angle_deg)
         delta = machine.wspec.connection == "delta"
         i_line = drive.i_max if i_peak is None else float(i_peak)
@@ -541,30 +548,14 @@ def fem_field(design: dict, rotor_angle_deg: float = 0.0, mode: str = "load",
         t0 = time.perf_counter()
         sol = fem.solve(alpha, currents=tuple(float(c) for c in cur), magnets=(mode != "armature"))
         t_solve = time.perf_counter() - t0
-        fm = fem.field_map(sol, full_circle=True)
+        img = fem.field_image(sol, n=n)          # exact point location, no re-triangulation
         iron = fem.iron_flux_densities(sol)
-    nodes = np.asarray(fm["nodes"], dtype=float)
-    tri = np.asarray(fm["triangles"], dtype=int)
-    A = np.asarray(fm["A"], dtype=float)
-    Bmag = np.asarray(fm["Bmag"], dtype=float)
-    region = np.asarray(fm["region"], dtype=np.uint8)
-    r_out = float(np.hypot(nodes[:, 0], nodes[:, 1]).max())
-    extent = 1.03 * r_out
-    xs = np.linspace(-extent, extent, n)
-    X, Y = np.meshgrid(xs, xs[::-1])                      # row 0 = top (y = +extent)
-    pts = np.column_stack([X.ravel(), Y.ravel()])
-    inside = np.hypot(pts[:, 0], pts[:, 1]) <= r_out
-    cent = nodes[tri].mean(axis=1)
-    _, idx = cKDTree(cent).query(pts[inside])
-    bm = np.zeros(n * n)
-    reg = np.full(n * n, 255, dtype=np.uint8)
-    bm[inside] = Bmag[idx]
-    reg[inside] = region[idx]
-    uniq, first = np.unique(np.round(nodes, 9), axis=0, return_index=True)
-    a_img = np.zeros(n * n)
-    a_in = LinearNDInterpolator(uniq, A[first], fill_value=0.0)(pts[inside])
-    a_img[inside] = a_in
-    a_min, a_max = float(A.min()), float(A.max())
+        n_sec = int(fem.mesh.n_sectors)
+        n_nodes = int(len(fem.mesh.x)) * n_sec
+        n_tri = (int(len(fem.mesh.tri)) + 2 * int(fem.mesh.N)) * n_sec
+    r_out, extent = img["outer_radius"], img["extent"]
+    bm, a_img, reg = img["bmag"], img["a"], img["region"]
+    a_min, a_max = img["a_min"], img["a_max"]
     span = (a_max - a_min) or 1.0
     return jsonable({
         "model": "2-D nonlinear finite elements (motorlab.fem.MotorFEM), sliding air-gap band",
@@ -573,14 +564,14 @@ def fem_field(design: dict, rotor_angle_deg: float = 0.0, mode: str = "load",
         "currents_A": cur, "torque_Nm": sol.torque, "flux_linkage_Wb": sol.flux_linkage,
         "converged": bool(sol.converged), "solve_time_s": t_solve,
         "n": n, "extent_m": extent, "outer_radius_m": r_out,
-        "b_scale_T": B_SCALE_T, "b_max_T": float(Bmag.max()),
+        "b_scale_T": B_SCALE_T, "b_max_T": img["b_max"],
         "a_min": a_min, "a_max": a_max,
         "bmag": _b64(np.clip(bm / B_SCALE_T * 255.0, 0, 255).astype(np.uint8)),
         "a": _b64(np.clip((a_img - a_min) / span * 65535.0, 0, 65535).astype("<u2")),
         "region": _b64(reg),
-        "region_names": fm["region_names"],
+        "region_names": img["region_names"],
         "iron": iron,
-        "mesh": {"nodes": int(len(nodes)), "triangles": int(len(tri)), "sectors": fm["n_sectors"]},
+        "mesh": {"nodes": n_nodes, "triangles": n_tri, "sectors": n_sec, "density": mesh},
     })
 
 

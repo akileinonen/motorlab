@@ -210,9 +210,78 @@ the stator frame:
 | `alpha`, `currents`, `torque`, `flux_linkage`, `A_range`, `B_max` | scalars for labels and colour scales |
 | `n_sectors`, `sector_sign`, `full_circle` | the modelled sector; rotate by `2 pi / n_sectors` and multiply `A`, `B` by `sector_sign` per step to tile the machine, or pass `full_circle=True` |
 
-## Cost
+`fem.field_image(sol, n=320)` gives the same solution on an `n x n` pixel grid
+(float32 `bmag` [T] and `a` [Wb/m], uint8 `region`, 255 outside the machine;
+row 0 is the top). Each pixel takes the value of the element that contains it.
 
-One nonlinear solve of the default mesh (10 000 to 30 000 unknowns) takes 0.3
-to 1 s; a cogging curve, an open-circuit sweep or a load sweep takes 5 to 15 s
-each. `MeshParams(refine=...)` scales every element length; the default is
+## Speed
+
+Everything below is the same nonlinear finite-element solution; nothing is
+interpolated from stored results. Measured on a 4-core cloud CPU with the
+12-slot/10-pole test machine (20 880 unknowns), old solver = commit `fe6531d`.
+
+| Task | Before | Now | Now, 4 workers | Fast mesh, 4 workers |
+| --- | --- | --- | --- | --- |
+| One cold nonlinear solve | 1.61 s | 0.20 s | 0.20 s | 0.07 s |
+| Load sweep (72 points per period) | 12.4 s | 1.61 s | 0.77 s | 0.47 s |
+| Cogging curve | 10.8 s | 1.25 s | 0.66 s | 0.23 s |
+| `fem.report(...)` with speed (69 solves) | 68.2 s | 8.3 s | 4.7 s | 2.0 s |
+| 3-D viewer field request (31 752 unknowns, 320 px) | 4.2 s | 0.23 to 0.42 s | same | 0.10 to 0.13 s |
+
+Without `pypardiso` (SuperLU fallback) the middle column is 0.74 s, 5.6 s,
+4.4 s and 32.8 s. All 90 numbers of the report agree between the old solver,
+the Pardiso path, the SuperLU path and the parallel path to 2e-7 relative
+(Newton tolerance); mean torque 1.832720 N m, ripple 0.11662 N m and cogging
+peak 0.059793 N m are identical to the digits shown. `tests/fem/test_fem_speed.py`
+keeps this true.
+
+Where the time went and what changed:
+
+* **Factorisation** was 77 % of a solve: SuperLU with its default column
+  ordering. Now a sparse Cholesky from MKL Pardiso when the optional
+  `pypardiso` package is installed (`pip install motorlab[fast]`), with the
+  symbolic analysis reused across Newton iterations; otherwise SuperLU with a
+  minimum-degree ordering of `A + A^T` (2.2x faster than before).
+  `MOTORLAB_FEM_SOLVER=superlu` forces the fallback. Both are direct solvers.
+* **Assembly** writes the six distinct entries of each symmetric element
+  matrix into a sparsity pattern computed once per rotor angle.
+* **B-H evaluation** returns H and dH/dB in one pass over the same PCHIP
+  polynomials (equal to SciPy's evaluation to 1e-15).
+* **Warm starts**: a solve starts from the previous solution when the rotor
+  moved by at most 4.5 ring pitches (4 to 5 Newton iterations instead of 10;
+  beyond that a cold start is quicker). The converged result is the same.
+* **Parallel sweeps**: `MotorFEM(machine, workers=4)` or
+  `MOTORLAB_FEM_WORKERS=4` (or `"auto"`) splits rotor-position sweeps over
+  worker processes. Scripts need an `if __name__ == "__main__":` guard. The
+  gain is about 2x on 4 cores because each chunk loses part of its warm starts.
+* **Field image**: `fem.field_image(sol, n)` locates every pixel in its element
+  exactly (65 ms for 320 x 320) instead of re-triangulating the node cloud (1.1 s).
+
+### Fast preview mesh
+
+`MeshParams.fast()` (ring aspect 3, bulk ratio 4, six ring steps per cogging
+period) has 2.4 to 3.6 times fewer unknowns. It is the same solver on a coarser
+grid, so it carries a larger discretisation error:
+
+| Machine | Unknowns | Flux linkage | Mean torque | Ripple | Cogging peak |
+| --- | --- | --- | --- | --- | --- |
+| 12s10p | 20 880 to 8 880 | -0.17 % | -0.17 % | +9.7 % | +7.4 % |
+| 9s6p | 9 600 to 4 356 | -0.37 % | -0.37 % | +4.5 % | +3.9 % |
+| 24s4p | 8 064 to 3 360 | -0.17 % | -0.18 % | +3.9 % | +16 % |
+
+Use it for interactive previews and early optimisation passes; use the default
+mesh for cogging, ripple and any number you intend to rely on.
+
+### GPU
+
+A GPU does not help at this problem size. A 2-D model has 10 000 to 30 000
+unknowns and its sparse Cholesky factorisation takes about 6 ms on one CPU
+core, which is less than the cost of moving the matrix to a GPU and back;
+GPU sparse direct solvers are built for far larger systems (3-D models). The remaining time is spread over many small array operations in
+Newton iterations that must run one after another. No GPU path is included,
+and none could be measured here (the build machine has no GPU). The useful
+parallelism for this solver is across rotor positions and across design
+candidates, which `workers` and the optimiser's own process pool provide.
+
+`MeshParams(refine=...)` scales every element length; the default is
 chosen so that integral results are converged to a few tenths of a percent.

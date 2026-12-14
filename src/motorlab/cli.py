@@ -96,6 +96,16 @@ def main(argv=None) -> int:
     p.add_argument("--points", type=int, default=72)
     p.add_argument("--waveforms", action="store_true")
 
+    p = design_cmd("fem3d")
+    p.add_argument("--current", type=float, default=0.0, help="peak line current [A]")
+    p.add_argument("--gamma", type=float, default=0.0, help="current advance angle [deg]")
+    p.add_argument("--overhang", type=float, default=0.0, help="magnet overhang per end [m]")
+    p.add_argument("--skew", type=float, help="rotor skew [deg] (default: geometry.skew_deg)")
+    p.add_argument("--fine", action="store_true", help="default cross-section mesh instead of the fast one")
+    p.add_argument("--axial-refine", type=float, default=1.0, help="axial refinement factor")
+    p.add_argument("--points", type=int, default=24)
+    p.add_argument("--waveforms", action="store_true")
+
     p = sub.add_parser("winding")
     p.add_argument("slots", type=int)
     p.add_argument("poles", type=int)
@@ -144,6 +154,14 @@ def _run(args) -> int:
         _out(MotorFEM(machine, mesh=MeshParams(refine=args.refine)).report(
             i_peak=args.current, gamma_deg=args.gamma, speed_rpm=args.speed,
             n_points=args.points, waveforms=args.waveforms))
+    elif c == "fem3d":
+        from .fem3d import MotorFEM3D, AxialMesh
+        from .fem.mesh import MeshParams
+        machine, _, _ = D.load_design(_load(args))
+        _out(MotorFEM3D(machine, mesh=MeshParams() if args.fine else MeshParams.fast(),
+                        axial=AxialMesh(refine=args.axial_refine), magnet_overhang=args.overhang,
+                        skew_deg=args.skew).report(
+            i_peak=args.current, gamma_deg=args.gamma, n_points=args.points, waveforms=args.waveforms))
     elif c == "plan":
         from .pmsm.spec import winding_plan
         machine, _, _ = D.load_design(_load(args))

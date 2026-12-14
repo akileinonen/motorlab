@@ -199,14 +199,26 @@ def seed_points(fem, alpha: float, with_currents: bool = True, n_max: int = 90) 
     return np.array(pts)
 
 
+LINE_CUTOFF = 0.002      # flux lines end where |B| falls below this fraction of the strongest seed field
+
+
 def trace_lines(sampler: FieldSampler, seeds: np.ndarray, step: float | None = None,
-                max_length: float | None = None, keep_every: int = 2) -> list[dict]:
+                max_length: float | None = None, keep_every: int = 2,
+                cutoff: float = LINE_CUTOFF) -> list[dict]:
     """Flux lines through ``seeds``: integrate dx/ds = B/|B| both ways (midpoint rule).
 
-    A line ends when it leaves the mesh, when the field vanishes, when it comes back
+    A line ends when it leaves the mesh, when |B| falls below ``cutoff`` times the
+    largest |B| at the seeds (about the air-gap flux density), when it comes back
     to within 3.5 % of the outer radius of its start (closed: the interpolated field
     is not exactly divergence-free, so a loop does not meet itself to the digit) or
-    after ``max_length`` (default 4.5 outer radii each way).  Returns one dict per seed:
+    after ``max_length`` (default 4.5 outer radii each way).
+
+    Why the cutoff: far from the iron the model's field is a thousandth of the gap
+    field or less.  It is a real part of the solution, but there the direction of B is
+    set by the coarse outer mesh layers and by the flux walls that close the air
+    region, and a line integrated through it for many radii wanders in loops that
+    show the truncated domain, not the motor.  Fringing at the stack ends, flux around the end turns and
+    overhang flux are above the cutoff (docs/FEM3D.md has the measured effect).  ``cutoff=0`` traces everything.  Returns one dict per seed:
     {"points" (n, 3) [m], "b" (n,) |B| [T], "closed" bool}.
     """
     fem = sampler.fem
@@ -217,11 +229,14 @@ def trace_lines(sampler: FieldSampler, seeds: np.ndarray, step: float | None = N
     seeds = np.atleast_2d(np.asarray(seeds, float))
     n = len(seeds)
     closed = np.zeros(n, bool)
+    B_seed, ok_seed = sampler.B(seeds)
+    b_ref = float(np.linalg.norm(B_seed[ok_seed], axis=1).max()) if ok_seed.any() else 0.0
+    b_min = max(cutoff * b_ref, 1e-5)
 
     def march(sign):
         P = seeds.copy()
         B0, ok = sampler.B(P)
-        alive = ok & (np.linalg.norm(B0, axis=1) > 1e-5)
+        alive = ok & (np.linalg.norm(B0, axis=1) > b_min)
         path = np.full((n_steps + 1, n, 3), np.nan)
         bm = np.full((n_steps + 1, n), np.nan)
         path[0], bm[0] = P, np.linalg.norm(B0, axis=1)
@@ -233,12 +248,12 @@ def trace_lines(sampler: FieldSampler, seeds: np.ndarray, step: float | None = N
             d1 = sign * Bc[a] / np.linalg.norm(Bc[a], axis=1)[:, None]
             Bm, ok1 = sampler.B(P[a] + 0.5 * h * d1)
             nm = np.linalg.norm(Bm, axis=1)
-            good = ok1 & (nm > 1e-5)
+            good = ok1 & (nm > b_min)
             d2 = sign * Bm / np.maximum(nm, 1e-300)[:, None]
             Pn = P[a] + h * d2
             Bn, ok2 = sampler.B(Pn)
             nn = np.linalg.norm(Bn, axis=1)
-            good &= ok2 & (nn > 1e-5)
+            good &= ok2 & (nn > b_min)
             g_ = a[good]
             P[g_], Bc[g_] = Pn[good], Bn[good]
             path[i, g_], bm[i, g_] = Pn[good], nn[good]

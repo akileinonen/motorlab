@@ -253,6 +253,17 @@ linearly in each prism of the extrusion.  Two things to know about that:
   started at mid-stack return to within 3.5 % of the outer radius of their
   start and stay in the mirror plane to round-off (`tests/fem3d/test_fem3d_post.py`).
   Their spacing does not measure flux; their colour in the UI is |B|.
+* A flux line ends where |B| falls below 0.2 % of the largest |B| at the seeds
+  (`post.LINE_CUTOFF`, about 2 mT for a 1 T gap).  Without it, lines seeded
+  just beyond the stack end were followed for up to 0.7 m through air at
+  0.2-10 mT, as far as three stack lengths above the motor and back through
+  the bore.  That field is part of the solution, but its direction there is
+  set by the 6 mm outer mesh layers, the nodal averaging and the flux walls
+  that close the air region, so the loops drew the truncated domain rather
+  than the motor.  On the 36-slot 42-pole and 12-slot 14-pole presets
+  the cutoff removes no line and opens no closed loop (a 0.5 % cutoff opened 6
+  of 58), so fringing, end-turn and overhang leakage is all still drawn; it
+  lowers the highest point reached from 36.5 to 26.3 mm (stack end 12.5 mm).  `trace_lines(..., cutoff=0)` traces everything.
 
 The export holds one periodic sector and, for unskewed models, the upper half
 of the length; the sliding band (one layer of air elements in the gap) is not

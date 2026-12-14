@@ -405,6 +405,7 @@ export interface Fem3dMeta {
   mirror: boolean; // true: the solved parts cover z >= 0 only
   skewed: boolean;
   lines: boolean;
+  line_cutoff?: number;
   b_scale_T: number;
   h_log_range: [number, number];
   mu_log_range: [number, number];

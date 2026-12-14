@@ -639,7 +639,7 @@ def _fem3d_run(job: dict, design: dict, o: dict):
                 "quality": o["quality"], "overhang_mm": o["overhang_mm"], "n_frames": n,
                 "period_deg": period_deg, "mirror": geo["mirror"], "skewed": skewed,
                 "b_scale_T": B_SCALE_T, "h_log_range": H_LOG_RANGE, "mu_log_range": MU_LOG_RANGE,
-                "stack_length_m": g.stack_length, "outer_radius_m": g.outer_radius, "lines": o["lines"] and not skewed,
+                "stack_length_m": g.stack_length, "outer_radius_m": g.outer_radius, "lines": o["lines"] and not skewed, "line_cutoff": post.LINE_CUTOFF,
                 "mesh": fem.summary(), "end_effects": None, "end_effects_note": None,
                 "slice": {"n_nodes": int(len(geo["x"])), "n_triangles": int(len(geo["tri"])),
                           "x": _b64(geo["x"].astype("<f4")), "y": _b64(geo["y"].astype("<f4")),

@@ -57,15 +57,25 @@ teeth, thin yokes, wide slot openings, 24s/22p): rms error 2.9 % of flux,
 within 2 % for 8 of 11; the outliers are designs with a yoke above 1.9 T
 (up to 7 %), which `evaluate` flags with a warning.
 
+## 3-D FEM
+
+`motorlab.fem3d` (scalar potential on tetrahedra) is validated in
+`tests/fem3d` against an exact series solution for a finite-length magnet
+ring (0.05 % at 44k unknowns), Biot-Savart integration of the winding with
+end turns (about 1 % near the coil), the 2-D FEM in the long-stack limit
+(0.5 % nonlinear on the default mesh) and the skew factor.  Its inductance is
+an upper bound and the 2-D FEM's a lower bound.  Tables and mesh convergence
+are in docs/FEM3D.md.
+
 ## How far to trust each output
 
 | Output | Expected accuracy | Notes |
 |---|---|---|
 | Winding factors, layout, harmonics | exact | |
-| Back-EMF constant, Kv, Kt (unsaturated iron) | under 0.5 % of 2-D FEM (exact slotted solution) | 3-D end effects on short stacks lower the real value a few % more |
+| Back-EMF constant, Kv, Kt (unsaturated iron) | under 0.5 % of 2-D FEM (exact slotted solution) | 3-D end effects lower it by about 0.16 mm of stack on the test machine (0.6 % at 30 mm, 1.1 % at 15 mm); magnet overhang raises it 5-9 % (3-D FEM, docs/FEM3D.md) |
 | Same with saturation | 2-5 % | worse above ~1.9 T in a yoke |
 | Phase resistance | 3-10 % | depends on how tightly the end turns are wound |
-| Synchronous inductance | about 10 % low vs 2-D FEM | end-turn part is a rough estimate |
+| Synchronous inductance | about 10 % low vs 2-D FEM, 20-30 % low vs 3-D FEM | the analytic end term only counts the end turn in air (2-3 uH on the test machines); the 3-D FEM finds 70-100 uH of end-turn plus stack-end fringing inductance (docs/FEM3D.md). Use `motorlab fem3d` when the electrical time constant or field weakening matters |
 | Tooth / yoke flux density | about 10 % high in teeth | slot leakage relieves the teeth in reality |
 | Cogging torque | about 5 % for unsaturated iron | exact ideal-iron solution; saturation can change it 2-4x either way (nonlinear FEM vs ideal iron: 0.80x on the example inrunner at tooth-tip flux ratio 1.04, 0.44x on the example outrunner at 1.95, 2.9x on an optimised 12s14p outrunner at 2.8; widening the slot opening does not reproduce this). `evaluate` reports `cogging_ripple_reliable` = false and a warning when the tips or teeth saturate; use `motorlab fem` then |
 | Torque ripple | indicative | EMF harmonics x ideal currents + ideal-iron cogging |
@@ -79,6 +89,6 @@ within 2 % for 8 of 11; the outliers are designs with a yoke above 1.9 T
 ## Not modelled yet
 
 Eddy-current shielding between neighbouring magnet pieces and a conducting
-retaining sleeve, 3-D end effects and axial leakage, interior-PM rotors (reluctance torque),
+retaining sleeve, 3-D end effects in the analytic model (the 3-D FEM has them), interior-PM rotors (reluctance torque),
 PWM-induced losses, rotor eccentricity, mechanical stress and magnet retention,
 transient thermal response beyond a single time constant.

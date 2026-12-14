@@ -96,6 +96,7 @@ split into electrically insulated pieces around the circumference and along the 
 | Demagnetisation | worst-case magnet flux density vs the knee at temperature | `pmsm/machine.py` |
 | Winding you can build | wire fit, fill factor, coil-by-coil plan | `pmsm/spec.py` |
 | Finite elements | nonlinear 2-D FEM, `motorlab fem design.json --current 10 --speed 1000` | `fem/` (docs/FEM.md) |
+| 3-D finite elements | end effects, end inductance, magnet overhang, skew: `motorlab fem3d design.json --current 10 --overhang 0.002` | `fem3d/` (docs/FEM3D.md) |
 
 Derivations: [docs/THEORY.md](docs/THEORY.md). Measured accuracy and known weak
 spots: [docs/VALIDATION.md](docs/VALIDATION.md).
@@ -112,6 +113,8 @@ spots: [docs/VALIDATION.md](docs/VALIDATION.md).
 5. `motorlab.pmsm.spec.design_winding(design, target_kv=...)` repairs the winding
    after a geometry change, so geometry can be the only free variables.
 6. Confirm finalists with the FEM (`motorlab.fem`), especially when iron is saturated.
+7. Run the 3-D FEM (`motorlab.fem3d`, about a minute) on the final design for end effects,
+   end inductance, magnet overhang and skew.
 
 ## Conventions
 

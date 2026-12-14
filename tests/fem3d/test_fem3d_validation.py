@@ -79,13 +79,14 @@ def test_finite_length_magnet_ring(rotor):
     assert abs(b[-5:]).max() < 1e-8 * abs(b[0])                           # series converged
     assert abs(b[1]) > abs(b[0])                                          # strongly three-dimensional
     errs = []
-    for mp, ax in ((FAST, AxialMesh()), (MeshParams(), AxialMesh(refine=2))):
+    for mp, ax in ((FAST, AxialMesh()), (MeshParams(refine=2), AxialMesh(refine=4))):
         f = MotorFEM3D(m, mp, ax, slotless_ideal=True, magnet_overhang=zm - g.stack_length / 2, z_top=Z)
         s = f.solve(0.0)
         F, A = _surface_modes(f, s, range(6)), _surface_modes_exact(f, b, range(6))
-        errs.append(np.abs(F - A).max() / abs(A[0]))
-    assert errs[0] < 2e-3
-    assert errs[1] < 1.2e-3 and errs[1] < errs[0]
+        errs.append(np.abs(F - A) / abs(A[0]))
+    assert errs[0][:4].max() < 1.5e-3            # 8 levels: axial wavelengths down to 17 mm
+    assert errs[1].max() < 5e-4                  # 18 levels: all six modes, down to 10 mm
+    assert errs[1][:4].max() < 0.35 * errs[0][:4].max()
 
 
 # ---------------------------------------------------------------------------

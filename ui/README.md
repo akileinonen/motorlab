@@ -33,11 +33,15 @@ and calls the `motorlab` package for every number shown.
 * **Flux lines (FEM)** (`src/fem`): finite-element field of the cross-section
   from `motorlab.fem`, open circuit or under load, animated over rotation.
 * **3D field** (`src/fem3d`): the 3D finite-element solution from
-  `motorlab.fem3d` as flux density on the motor cut open (quarter, half or a
-  slice at mid-stack), with the flux and torque lost at the stack ends, the
-  end inductance and the tooth flux density along the stack. Magnet overhang
-  is an input. One solve takes 20 to 40 s and runs as a background job with
-  progress (`fem3d_start` / `fem3d_status`).
+  `motorlab.fem3d`, at one rotor position or animated over one electrical
+  period (every frame a full solve, as a background job with progress).
+  Flux lines traced through the solution, the field on the motor cut open
+  (B, H or permeability; solid or see-through), a slice across the shaft at
+  any mesh layer including the air above the stack, a click probe for the
+  field vector, per-region statistics that follow the frames, and a ParaView
+  (.vtu) export of any frame. Also the flux and torque lost at the stack
+  ends and the end inductance; magnet overhang is an input. Bridge routes
+  `fem3d_start`, `fem3d_status`, `fem3d_frame`, `fem3d_probe`, `fem3d_export`.
 * **Build files** (`src/build`): winding sheet, diagrams, bill of materials and
   DXF/STEP/STL downloads from `motorlab.buildkit`.
 * **Design for me** (`src/designer`): say what the motor must do (torque,

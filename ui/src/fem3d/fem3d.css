@@ -10,3 +10,9 @@
 .f3-steps .done::before { content: "✓ "; }
 .f3-profile { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; max-width: 460px; }
 .f3-profile .bar { height: 8px; border-radius: 2px; background: var(--accent); }
+.f3-probe { margin-top: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.f3-table { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.f3-table th, .f3-table td { text-align: right; padding: 3px 12px 3px 0; border-bottom: 1px solid var(--border); }
+.f3-table th:first-child, .f3-table td:first-child { text-align: left; }
+.f3-table th { color: var(--text-secondary); font-weight: 500; }
+.f3-row .fem-colorbar { width: 58px; }

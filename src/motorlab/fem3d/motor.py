@@ -640,6 +640,8 @@ class MotorFEM3D:
         counter-clockwise seen from outside) for the parts
         "stator", "rotor" (yoke) and "magnet".  ``b`` is the volume-weighted mean
         of |B| over the elements of the same part that share the vertex.
+        ``sol`` may also be a ``post.FieldFrame``; then ``h`` (|H| [A/m]) and
+        ``mu_r`` are returned per vertex as well.
         """
         M, m2 = self.mesh, self.mesh2
         n2, nlev, nsec = m2.n_nodes, M.nlev, self.n_sec
@@ -661,8 +663,13 @@ class MotorFEM3D:
             node, lev = M.t_node[sel], M.t_lev[sel]
             loc = master[node] * nlev + lev                                 # (m, 4)
             far = far_node[node]
-            num = np.bincount(loc.ravel(), weights=np.repeat(B[sel] * V[sel], 4), minlength=nloc)
             den = np.bincount(loc.ravel(), weights=np.repeat(V[sel], 4), minlength=nloc)
+
+            def vertex_mean(q):
+                return np.bincount(loc.ravel(), weights=np.repeat(q[sel] * V[sel], 4), minlength=nloc)
+            num = vertex_mean(B)
+            extra = {k: vertex_mean(np.asarray(getattr(sol, src), float))
+                     for k, src in (("h", "Hmag"), ("mu_r", "mu_r")) if hasattr(sol, src)}
             turn = rot_angle if rotor else 0.0
             # angle of the element's grid column at the air-gap ring: cutting along grid
             # columns gives smooth cut faces (they follow the tooth flanks)
@@ -701,6 +708,7 @@ class MotorFEM3D:
             pos, l = coords(used)
             parts[name] = {"pos": pos.astype(np.float32),
                            "b": (num[l] / np.maximum(den[l], 1e-300)).astype(np.float32),
+                           **{k: (v[l] / np.maximum(den[l], 1e-300)).astype(np.float32) for k, v in extra.items()},
                            "tri": inv[~mid].astype(np.uint32), "tri_mid": inv[mid].astype(np.uint32)}
         return {"mirror": bool(mirror), "parts": parts}
 

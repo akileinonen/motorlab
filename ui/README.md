@@ -30,6 +30,18 @@ and calls the `motorlab` package for every number shown.
   harmonics, torque and cogging, air-gap field and field map, efficiency map
   with the torque-speed envelope, and a single operating point with losses,
   temperatures and demagnetisation margin.
+* **Flux lines (FEM)** (`src/fem`): finite-element field of the cross-section
+  from `motorlab.fem`, open circuit or under load, animated over rotation.
+* **Build files** (`src/build`): winding sheet, diagrams, bill of materials and
+  DXF/STEP/STL downloads from `motorlab.buildkit`.
+* **Design for me** (`src/designer`): say what the motor must do (torque,
+  speed, voltage, size, goals) and `motorlab.opt` searches for designs in a
+  background process. Progress, the trade-off chart, each proposal's limits
+  and margins, and one click to open a proposal in the viewer. The same tools
+  are offered to an AI assistant over MCP (`python -m motorlab.opt.mcp_server`);
+  the tab shows the command and a ready prompt, and lists the assistant's
+  searches when it runs from the same folder. Studies are stored in
+  `./studies` (or `$MOTORLAB_STUDIES`).
 
 ## Using the window
 

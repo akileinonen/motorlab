@@ -3,7 +3,7 @@
 // Set MOTORLAB_URL to test another address (for example the Vite dev server),
 // MOTORLAB_DEMO=1 for the static preview (no live recomputation: the checks
 // that edit the design are skipped). Screenshots go to e2e/out/.
-// Exits non-zero when any check fails. Takes about a minute.
+// Exits non-zero when any check fails. Takes about two minutes (the last part runs a real design search).
 import { createRequire } from "node:module";
 import { mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -416,6 +416,49 @@ if (!DEMO) {
   check("build tab lists the stator DXF", (await count(tid("build-file-cad-stator_lamination.dxf"))) === 1);
   await shot("09-build");
   check("no bad text in FEM/build tabs", !/NaN|undefined|\[object Object\]/.test(await page.textContent(tid("results-pane"))));
+}
+
+// ---- "Design for me": requirements -> optimizer run -> open a proposal (live server only) ----
+if (!DEMO) {
+  await page.click(tid("tab-designer"));
+  await page.waitForSelector(tid("designer-form"));
+  check("designer form starts from the example requirements", (await page.inputValue(tid("req-torque_Nm"))) !== "" && (await page.inputValue(tid("req-max_outer_diameter_mm"))) !== "");
+  const torque = await page.inputValue(tid("req-torque_Nm"));
+  await page.fill(tid("req-torque_Nm"), "");
+  await page.click(tid("designer-start"));
+  check("designer refuses to start without a required value", (await count(tid("designer-form-error"))) === 1 && (await count(tid("designer-run"))) === 0);
+  await page.fill(tid("req-torque_Nm"), torque);
+  await page.selectOption(tid("designer-budget"), "200");
+  await page.click(tid("designer-start"));
+  await page.waitForSelector(tid("designer-run"), { timeout: 20000 });
+  const sawProgress = await page.waitForFunction(() => /^[1-9]\d* of 200/.test(document.querySelector('[data-testid="designer-progress"]')?.textContent ?? ""), null, { timeout: 60000 }).then(() => true, () => false);
+  check("designer shows progress while searching", sawProgress);
+  const done = await page.waitForFunction(() => document.querySelector('[data-testid="designer-state"]')?.getAttribute("data-state") !== "running", null, { timeout: 240000 }).then(() => true, () => false);
+  const state = await page.getAttribute(tid("designer-state"), "data-state");
+  check("designer search finishes", done && state === "done", `state ${state}, ${await page.textContent(tid("designer-progress"))}`);
+  await page.waitForSelector(`${tid("designer-table")}[data-evals="200"]`, { timeout: 30000 }); // the final proposals, not a mid-run snapshot
+  const rows = await count(`${tid("designer-table")} tbody tr`);
+  check("designer proposes several designs with a trade-off chart", rows >= 3 && (await count(`${tid("chart-designer-pareto")} svg`)) === 1, `${rows} rows`);
+  check("designer explains the selected design and its limits", (await count(`${tid("designer-constraints")} tbody tr`)) >= 5 && (await page.textContent(tid("designer-detail"))).includes("turns per coil"));
+  const proposal = await page.evaluate(async () => {
+    const st = JSON.parse(localStorage.getItem("motorlab.designer.v1")).study;
+    const r = await (await fetch("api/opt_results", { method: "POST", body: JSON.stringify({ study: st, top: 12 }) })).json();
+    const c = r.data.candidates[r.data.knee ?? 0];
+    return { stack: c.design.geometry.stack_length, turns: c.design.winding.turns_per_coil, feasible: c.feasible };
+  });
+  await page.click(tid("designer-open"));
+  const opened = await page.waitForFunction((p) => {
+    const d = JSON.parse(localStorage.getItem("motorlab.design.v1") ?? "{}");
+    return d.geometry?.stack_length === p.stack && d.winding?.turns_per_coil === p.turns && /up to date/.test(document.querySelector('[data-testid="eval-status"]')?.textContent ?? "");
+  }, proposal, { timeout: 20000 }).then(() => true, () => false);
+  check("opening a proposal loads exactly that design into the viewer", opened && proposal.feasible, JSON.stringify(proposal));
+  await settle(800);
+  await shot("10-designer");
+  check("designer offers the assistant command and prompt", /motorlab\.opt\.mcp_server/.test(await page.textContent(tid("designer-mcp"))) && /torque_Nm/.test(await page.textContent(tid("designer-prompt"))));
+  check("no bad text in the designer tab", (await badText()).length === 0, (await badText()).join(","));
+  await page.click(tid("tab-summary"));
+  await resultsIdle();
+  check("summary shows the opened proposal without errors", (await count(tid("stale-banner"))) === 0 && (await badText()).length === 0);
 }
 
 check("no console errors", errors.length === 0, errors.slice(0, 5).join(" | "));

@@ -12,6 +12,7 @@ import { EfficiencyTab } from "./results/EfficiencyTab";
 import { OperatingPointTab } from "./results/OperatingPointTab";
 import { FemTab } from "./fem/FemTab";
 import { BuildTab } from "./build/BuildTab";
+import { DesignerTab } from "./designer/DesignerTab";
 import type { Design } from "./types";
 import { isPreview, previewDetail } from "./preview";
 
@@ -41,6 +42,7 @@ const TABS: { id: ResultsTab; label: string; title: string }[] = [
   { id: "efficiency", label: "Efficiency map", title: "Efficiency over speed and torque" },
   { id: "operating", label: "Operating point", title: "Everything at one speed and torque" },
   { id: "build", label: "Build files", title: "Drawings, winding sheet and files for making the motor" },
+  { id: "designer", label: "Design for me", title: "Say what the motor must do and let the optimizer propose designs" },
 ];
 
 const LS_HINT = "motorlab.hint.v1";
@@ -351,7 +353,7 @@ export function App() {
                 aria-label={maximized === "results" ? "Restore the three panes" : "Maximize the results"}
                 onClick={() => setMaximized(maximized === "results" ? null : "results")}>{maximized === "results" ? "⤡" : "⤢"}</button>
             </div>
-            {invalid && evaluation && tab !== "build" && (
+            {invalid && evaluation && tab !== "build" && tab !== "designer" && (
               <div className="stale-bar" data-testid="stale-banner" role="status">
                 <b>! Last valid design shown.</b> The inputs on the left are not a valid motor right now, so everything here still describes the design before that change.
               </div>
@@ -366,6 +368,7 @@ export function App() {
               {tab === "operating" && <OperatingPointTab />}
               {tab === "fem" && <FemTab />}
               {tab === "build" && <BuildTab />}
+              {tab === "designer" && <DesignerTab />}
             </div>
           </div>
         </div>

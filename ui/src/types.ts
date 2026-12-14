@@ -402,3 +402,30 @@ export interface BuildFiles {
   zip_url: string;
   zip_name: string;
 }
+
+// ---- "Design for me" (motorlab.opt.tools through the bridge) ----------------
+export interface OptSchemaProp { type?: string | string[]; description?: string; default?: unknown; enum?: string[]; exclusiveMinimum?: number }
+export interface OptSchema {
+  schema: { required: string[]; properties: Record<string, OptSchemaProp> };
+  objective_names: Record<string, { metric: string; sense: "max" | "min" }>;
+  example: Record<string, unknown>;
+  mcp_command: string;
+}
+export interface OptSpecInfo { description: string; assumptions: Record<string, unknown>; notes: string[] }
+export interface OptStart extends OptSpecInfo { study: string; run: string; state: string; budget: number; algorithm?: string | null }
+export type OptRunState = "running" | "done" | "failed" | "interrupted";
+export interface OptStatus {
+  study: string; run: string; state: OptRunState; algorithm?: string; budget?: number; error?: string | null;
+  progress?: { n_evals: number; budget: number; n_feasible: number; n_failed?: number; elapsed_s?: number } | null;
+}
+export interface OptConstraint { name: string; metric: string; value: number | null; op: string; limit: number; satisfied: boolean; normalised_margin: number | null }
+export interface OptCandidate {
+  index: number; objectives: Record<string, number>; variables: Record<string, number>; feasible: boolean; violated: string[];
+  constraints: OptConstraint[]; key_metrics: Record<string, number | null>; warnings: string[]; rationale: string; knee: boolean; design: Design;
+}
+export interface OptResults {
+  study: string; run: string | null; n_evals: number; n_feasible: number;
+  objectives: { name: string; sense: "max" | "min"; key: string; unit?: string }[];
+  kind: "pareto_front" | "ranking"; knee: number | null; candidates: OptCandidate[]; note: string | null;
+}
+export interface OptStudies { root: string; studies: { name: string; created?: string; description?: string; objectives?: string[]; runs: string[] }[] }
